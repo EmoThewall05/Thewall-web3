@@ -46,7 +46,7 @@ export default function PrivacyPolicy() {
       <p>We may update this Privacy Policy from time to time. Changes will be posted on this page with an updated revision date.</p>
 
       <h2 style={{marginTop: 30, fontSize: '1.2rem'}}>9. Contact Us</h2>
-      <p>For privacy questions or data deletion requests, contact us at: <a href="mailto:support@e-mobies.com" style={{color: '#627eea'}}>support@e-mobies.com</a></p>
+      <p>For privacy questions or data deletion requests, contact us at: <a href="mailto:info@emothewall.online" style={{color: '#627eea'}}>info@emothewall.online</a></p>
     </div>
   )
 }

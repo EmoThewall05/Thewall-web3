@@ -45,7 +45,7 @@ Built entirely on phone using **Termux + Acode**
 
 ## 🌍 Live Demo
 
-🚀 **[thewall-web3.e-mobies.com](https://thewall-web3.e-mobies.com)**
+🚀 **[thewall-web3.emothewall.online](https://thewall-web3.emothewall.online)**
 
 ---
 
@@ -242,7 +242,7 @@ Multi-generational family safety AI · Free for Kerala 💚
 emowall-ai-2.0.emothewall.online
 🧱 TheWall
 Web3 wallet · EMC hub (this)
-thewall-web3.e-mobies.com
+thewall-web3.emothewall.online
 🤖 Emo Robos
 Robotics & automation
 Coming Soon

@@ -28,8 +28,8 @@ export async function initAppKit() {
     metadata: {
       name: 'TheWall',
       description: 'Gasless Web3 Wallet • Emowall AI 2.0',
-      url: 'https://thewall-web3.e-mobies.com',
-      icons: ['https://thewall.e-mobies.com/icon-512.png'],
+      url: 'https://thewall-web3.emothewall.online',
+      icons: ['https://thewall-web3.emothewall.online/icon-512.png'],
     },
     themeMode: 'dark',
     themeVariables: { '--w3m-accent': '#FF5500' },
