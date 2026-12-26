@@ -1,36 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { getWalletEmoCoins, updateWalletEmoCoins } from '@/lib/walletEmoCoins'
 
-const SUPABASE_URL = process.env.SUPABASE_URL!
-const SUPABASE_KEY = process.env.NEXT_PUBLIC_MY_NETWORK!
 const PREMIUM_COST = 500
 const PREMIUM_DURATION_MS = 30 * 24 * 60 * 60 * 1000
-
-async function sbFetch(path: string, init?: RequestInit) {
-  return fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
-    ...init,
-    headers: {
-      apikey: SUPABASE_KEY,
-      Authorization: `Bearer ${SUPABASE_KEY}`,
-      'Content-Type': 'application/json',
-      Prefer: 'return=representation',
-      ...(init?.headers || {})
-    }
-  })
-}
 
 export async function POST(req: NextRequest) {
   const { address } = await req.json()
   if (!address) return NextResponse.json({ error: 'address required' }, { status: 400 })
   const wallet = address.toLowerCase()
 
-  const res = await sbFetch(`wallet_emo_coins?wallet_address=eq.${wallet}&select=*`)
-  const rows = await res.json()
+  const row = await getWalletEmoCoins(wallet)
 
-  if (rows.length === 0) {
+  if (!row) {
     return NextResponse.json({ error: 'wallet_not_found' }, { status: 404 })
   }
-
-  const row = rows[0]
 
   if (row.balance < PREMIUM_COST) {
     return NextResponse.json(
@@ -45,13 +28,10 @@ export async function POST(req: NextRequest) {
   const newExpiry = new Date(base.getTime() + PREMIUM_DURATION_MS)
   const newBalance = row.balance - PREMIUM_COST
 
-  await sbFetch(`wallet_emo_coins?wallet_address=eq.${wallet}`, {
-    method: 'PATCH',
-    body: JSON.stringify({
-      balance: newBalance,
-      is_premium: true,
-      premium_expires_at: newExpiry.toISOString()
-    })
+  await updateWalletEmoCoins(wallet, {
+    balance: newBalance,
+    is_premium: true,
+    premium_expires_at: newExpiry.toISOString()
   })
 
   return NextResponse.json({
@@ -67,14 +47,12 @@ export async function GET(req: NextRequest) {
   if (!address) return NextResponse.json({ error: 'address required' }, { status: 400 })
   const wallet = address.toLowerCase()
 
-  const res = await sbFetch(`wallet_emo_coins?wallet_address=eq.${wallet}&select=*`)
-  const rows = await res.json()
+  const row = await getWalletEmoCoins(wallet)
 
-  if (rows.length === 0) {
+  if (!row) {
     return NextResponse.json({ isPremium: false, premiumExpiresAt: null })
   }
 
-  const row = rows[0]
   const isActive = row.is_premium && row.premium_expires_at && new Date(row.premium_expires_at).getTime() > Date.now()
 
   return NextResponse.json({ isPremium: !!isActive, premiumExpiresAt: row.premium_expires_at })
