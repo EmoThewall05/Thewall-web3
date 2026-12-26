@@ -31,15 +31,93 @@ async function broadcastEvmTx(chain: string, signedTx: string): Promise<string> 
   return data.result
 }
 
-async function simulateEvmTxFrom(chain: string, from: string, to: string, amount: string) {
+const EVM_PUBLIC_RPC: Record<string, string> = {
+  ETH: 'https://ethereum.publicnode.com',
+  ARB: 'https://arbitrum-one.publicnode.com',
+  OP: 'https://optimism.publicnode.com',
+  BASE: 'https://base.publicnode.com',
+  MATIC: 'https://polygon-bor.publicnode.com',
+  BNB: 'https://bsc.publicnode.com',
+}
+
+function evmAlchemyKeys(chain: string): string[] {
+  const keys = chain === 'ETH'
+    ? [process.env.THEWALL_EARTH_MAIN_KEY, process.env.ALCHEMY_API_KEY]
+    : [process.env.ALCHEMY_API_KEY, process.env.THEWALL_EARTH_MAIN_KEY]
+  return keys.filter((k, i, arr): k is string => Boolean(k && k.trim()) && arr.indexOf(k) === i)
+}
+
+function evmRpcCandidates(chain: string): string[] {
   const network = getChain(chain)?.alchemyNetwork || 'eth-mainnet'
-  const alchemyKey = process.env.ALCHEMY_API_KEY
-  const rpcUrl = `https://${network}.g.alchemy.com/v2/${alchemyKey}`
-  const valueWei = '0x' + BigInt(Math.floor(parseFloat(amount) * 1e18)).toString(16)
-  const res = await fetch(rpcUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'alchemy_simulateAssetChanges', params: [{ from, to, value: valueWei }] }) })
-  const data = await res.json()
-  if (data.error) throw new Error(data.error.message)
-  return data.result
+  const urls = evmAlchemyKeys(chain).map(key => `https://${network}.g.alchemy.com/v2/${key}`)
+  const publicRpc = EVM_PUBLIC_RPC[chain]
+  if (publicRpc) urls.push(publicRpc)
+  return urls
+}
+
+function amountToWeiHex(amount: string): string {
+  const parsed = Number(amount)
+  if (!Number.isFinite(parsed) || parsed < 0) throw new Error('Invalid amount')
+  return '0x' + BigInt(Math.floor(parsed * 1e18)).toString(16)
+}
+
+async function rpcCall(rpcUrl: string, method: string, params: unknown[]) {
+  const res = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  })
+  const text = await res.text()
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new Error(text?.trim() || `RPC ${method} failed`)
+  }
+}
+
+function isAuthRpcError(message?: string) {
+  const msg = (message || '').toLowerCase()
+  return msg.includes('must be authenticated') || msg.includes('unauthorized') || msg.includes('invalid api key')
+}
+
+async function simulateEvmTxFrom(chain: string, from: string, to: string, amount: string) {
+  const valueWei = amountToWeiHex(amount)
+  const tx = { from, to, value: valueWei }
+  const candidates = evmRpcCandidates(chain)
+  if (!candidates.length) throw new Error('No EVM RPC configured')
+
+  let lastError = 'Simulation failed'
+  for (const rpcUrl of candidates) {
+    try {
+      const simulated = await rpcCall(rpcUrl, 'alchemy_simulateAssetChanges', [tx])
+      if (!simulated.error && simulated.result) return simulated.result
+      if (simulated.error?.message) lastError = simulated.error.message
+
+      const [callRes, gasRes] = await Promise.all([
+        rpcCall(rpcUrl, 'eth_call', [tx, 'latest']),
+        rpcCall(rpcUrl, 'eth_estimateGas', [tx]),
+      ])
+      if (callRes.error) {
+        lastError = callRes.error.message || lastError
+        if (isAuthRpcError(lastError)) continue
+        throw new Error(lastError)
+      }
+      if (gasRes.error) {
+        lastError = gasRes.error.message || lastError
+        if (isAuthRpcError(lastError)) continue
+        throw new Error(lastError)
+      }
+      return {
+        changes: [
+          { assetType: 'NATIVE', from, to, amount: valueWei },
+        ],
+        gasUsed: gasRes.result,
+      }
+    } catch (e: any) {
+      lastError = e?.message || lastError
+    }
+  }
+  throw new Error(lastError)
 }
 
 async function broadcastSolTx(signedTx: string): Promise<string> {
@@ -167,8 +245,17 @@ export async function POST(req: NextRequest) {
 
     // Generic EVM simulate
     if (action === 'simulate' && chain !== 'SOL') {
+      if (!from || !to || amount === undefined || amount === null || amount === '') {
+        return NextResponse.json({ error: 'from, to, and amount required' }, { status: 400 })
+      }
+      if (!/^0x[a-fA-F0-9]{40}$/.test(from) || !/^0x[a-fA-F0-9]{40}$/.test(to)) {
+        return NextResponse.json({ error: 'Invalid EVM address' }, { status: 400 })
+      }
+      if (!Number.isFinite(Number(amount)) || Number(amount) < 0) {
+        return NextResponse.json({ error: 'Invalid amount' }, { status: 400 })
+      }
       const symbol = getChain(chain)?.symbol || 'ETH'
-      const result = await simulateEvmTxFrom(chain, from, to, amount)
+      const result = await simulateEvmTxFrom(chain, from, to, String(amount))
       const changes = (result?.changes || []).map((ch: any) => ({
         type: ch.assetType === 'NATIVE' ? (ch.from?.toLowerCase() === from?.toLowerCase() ? 'SEND' : 'RECEIVE') : ch.assetType,
         amount: ch.amount ? `${(parseInt(ch.amount, 16) / 1e18).toFixed(6)} ${symbol}` : amount,
