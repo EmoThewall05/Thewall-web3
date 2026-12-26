@@ -64,12 +64,12 @@ async function fetchEvmPortfolio(address: string) {
   const tokens: unknown[] = []
   for (const network of EVM_NETWORKS) {
     const rpcCandidates = [
-      ...(key ? [`https://${EVM_RPC[network]}.g.alchemy.com/v2/${key}`] : []),
-      publicRpc[network],
+      ...(key ? [{ url: `https://${EVM_RPC[network]}.g.alchemy.com/v2/${key}`, alchemy: true }] : []),
+      { url: publicRpc[network], alchemy: false },
     ]
 
     let recorded = false
-    for (const rpcUrl of rpcCandidates) {
+    for (const { url: rpcUrl, alchemy } of rpcCandidates) {
       try {
         const [nativeRes, tokenRes] = await Promise.all([
           fetch(rpcUrl, {
@@ -77,7 +77,7 @@ async function fetchEvmPortfolio(address: string) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getBalance', params: [address, 'latest'] }),
           }),
-          key && rpcUrl.includes('alchemy.com')
+          key && alchemy
             ? fetch(rpcUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
