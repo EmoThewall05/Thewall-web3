@@ -4,6 +4,12 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAppKitAccount } from '@reown/appkit/react';
 import { getSupabaseBrowser } from '@/lib/supabase';
+import {
+  P2P_KYC_BUCKET,
+  P2P_KYC_MAX_BYTES,
+  resolveKycMimeType,
+  type P2pKycDocumentKind,
+} from '@/lib/p2pKycDocuments';
 
 export default function OwnerKycPage() {
   const { address, isConnected } = useAppKitAccount();
@@ -39,13 +45,48 @@ export default function OwnerKycPage() {
     checkExisting();
   }, [address, supabase]);
 
-  const uploadFile = async (file: File, prefix: string) => {
-    const ext = file.name.split('.').pop();
-    const path = `${prefix}-${address}-${Date.now()}.${ext}`;
-    const { error: uploadError } = await supabase.storage.from('p2p-kyc-documents').upload(path, file);
+  const uploadFile = async (file: File, kind: P2pKycDocumentKind) => {
+    if (!address) throw new Error('Connect your wallet first');
+
+    const mimeType = resolveKycMimeType(file);
+    if (!mimeType) {
+      throw new Error('Only JPEG, PNG, WebP, HEIC, and HEIF images are allowed');
+    }
+    if (file.size <= 0 || file.size > P2P_KYC_MAX_BYTES) {
+      throw new Error('Each KYC image must be 5 MB or smaller');
+    }
+
+    const signedRes = await fetch('/api/p2p-kyc/upload-url', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        wallet_address: address,
+        kind,
+        content_type: mimeType,
+        file_size: file.size,
+        file_name: file.name,
+      }),
+    });
+    const signed = await signedRes.json();
+    if (!signedRes.ok) throw new Error(signed.error || 'Failed to start KYC upload');
+
+    const { error: uploadError } = await supabase.storage
+      .from(P2P_KYC_BUCKET)
+      .uploadToSignedUrl(signed.path, signed.token, file, { contentType: mimeType });
     if (uploadError) throw uploadError;
-    const { data } = supabase.storage.from('p2p-kyc-documents').getPublicUrl(path);
-    return data.publicUrl;
+
+    const completeRes = await fetch('/api/p2p-kyc/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        wallet_address: address,
+        path: signed.path,
+      }),
+    });
+    const complete = await completeRes.json();
+    if (!completeRes.ok) throw new Error(complete.error || 'KYC upload verification failed');
+
+    return complete.path as string;
   };
 
   const handleSubmit = async () => {
@@ -171,12 +212,12 @@ export default function OwnerKycPage() {
 
         <div>
           <label style={{ fontSize: 12, color: '#9ca3af', display: 'block', marginBottom: 4 }}>Upload ID document (photo)</label>
-          <input type="file" accept="image/*" onChange={(e) => setIdFile(e.target.files?.[0] || null)} style={{ fontSize: 13, color: '#9ca3af' }} />
+          <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif" onChange={(e) => setIdFile(e.target.files?.[0] || null)} style={{ fontSize: 13, color: '#9ca3af' }} />
         </div>
 
         <div>
           <label style={{ fontSize: 12, color: '#9ca3af', display: 'block', marginBottom: 4 }}>Upload selfie</label>
-          <input type="file" accept="image/*" onChange={(e) => setSelfieFile(e.target.files?.[0] || null)} style={{ fontSize: 13, color: '#9ca3af' }} />
+          <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif" onChange={(e) => setSelfieFile(e.target.files?.[0] || null)} style={{ fontSize: 13, color: '#9ca3af' }} />
         </div>
 
         <button
