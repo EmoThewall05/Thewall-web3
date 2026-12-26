@@ -3,7 +3,7 @@ export const runtime = "edge"
 import { NextRequest, NextResponse } from 'next/server'
 import { getFeeTier } from '@/lib/feeTier'
 import { getUsdValue } from '@/lib/priceFeed'
-import { getSupabaseAdmin } from '@/lib/supabase'
+import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { getChain } from '@/lib/evmChains'
 
 const EXPLORERS: Record<string, string> = {
