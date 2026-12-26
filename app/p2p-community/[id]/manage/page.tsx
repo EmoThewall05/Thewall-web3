@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, use as usePromise } from 'react';
+import { useState, useEffect, useMemo, use as usePromise } from 'react';
 import Link from 'next/link';
 import { useAppKitAccount } from '@reown/appkit/react';
 import { getSupabaseBrowser } from '@/lib/supabase';
@@ -41,6 +41,8 @@ export default function ManageCommunityPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actingOn, setActingOn] = useState<string | null>(null);
+  const [proofLinks, setProofLinks] = useState<Record<string, { buyer?: string; seller?: string }>>({});
+  const [proofLinkRefresh, setProofLinkRefresh] = useState(0);
 
   const loadRequests = async () => {
     if (!address) return;
@@ -87,6 +89,53 @@ export default function ManageCommunityPage({
       return () => clearInterval(interval);
     }
   }, [id, isConnected, address]);
+
+  const proofKey = useMemo(
+    () => transactions.map((tx) => `${tx.id}:${tx.buyer_proof_image_url || ''}:${tx.seller_proof_image_url || ''}`).join('|'),
+    [transactions]
+  );
+
+  useEffect(() => {
+    const interval = setInterval(() => setProofLinkRefresh((value) => value + 1), 90_000);
+    return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    const loadProofLinks = async () => {
+      if (!address || transactions.length === 0) {
+        setProofLinks({});
+        return;
+      }
+
+      const next: Record<string, { buyer?: string; seller?: string }> = {};
+      await Promise.all(transactions.map(async (tx) => {
+        if (!tx.buyer_proof_image_url && !tx.seller_proof_image_url) return;
+        try {
+          const res = await fetch('/api/p2p-transaction-proofs/signed-url', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              wallet_address: address,
+              transaction_id: tx.id,
+            }),
+          });
+          const payload = await res.json();
+          if (!res.ok) return;
+          const links: { buyer?: string; seller?: string } = {};
+          for (const item of payload.urls || []) {
+            if (item.side === 'buyer') links.buyer = item.signedUrl;
+            if (item.side === 'seller') links.seller = item.signedUrl;
+          }
+          next[tx.id] = links;
+        } catch {
+          // Keep the rest of the manage page usable if one proof URL fails.
+        }
+      }));
+      setProofLinks(next);
+    };
+
+    loadProofLinks();
+  }, [address, proofKey, proofLinkRefresh, transactions]);
 
   const respond = async (requestId: string, approve: boolean) => {
     if (!address) return;
@@ -198,8 +247,8 @@ export default function ManageCommunityPage({
                 </div>
               )}
               {tx.buyer_proof && <div style={{ color: '#d1d5db', marginTop: 2 }}>Proof: {tx.buyer_proof}</div>}
-              {tx.buyer_proof_image_url && (
-                <a href={tx.buyer_proof_image_url} target="_blank" rel="noreferrer" style={{ color: '#00b3f7', fontSize: '0.7rem' }}>
+              {tx.buyer_proof_image_url && proofLinks[tx.id]?.buyer && (
+                <a href={proofLinks[tx.id].buyer} target="_blank" rel="noreferrer" style={{ color: '#00b3f7', fontSize: '0.7rem' }}>
                   View buyer proof image
                 </a>
               )}
@@ -213,8 +262,8 @@ export default function ManageCommunityPage({
                 </div>
               )}
               {tx.seller_proof && <div style={{ color: '#d1d5db', marginTop: 2 }}>Proof: {tx.seller_proof}</div>}
-              {tx.seller_proof_image_url && (
-                <a href={tx.seller_proof_image_url} target="_blank" rel="noreferrer" style={{ color: '#00b3f7', fontSize: '0.7rem' }}>
+              {tx.seller_proof_image_url && proofLinks[tx.id]?.seller && (
+                <a href={proofLinks[tx.id].seller} target="_blank" rel="noreferrer" style={{ color: '#00b3f7', fontSize: '0.7rem' }}>
                   View seller proof image
                 </a>
               )}

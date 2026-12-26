@@ -4,6 +4,20 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams } from 'next/navigation';
 import { useAppKitAccount } from '@reown/appkit/react';
 import { getSupabaseBrowser } from '@/lib/supabase';
+import {
+  P2P_TRANSACTION_PROOF_MAX_BYTES,
+  P2P_TRANSACTION_PROOFS_BUCKET,
+  resolveProofMimeType,
+  walletsMatch,
+} from '@/lib/p2pTransactionProofs';
+
+type SignedProofUrl = {
+  stored: string;
+  path: string;
+  side: 'buyer' | 'seller';
+  signedUrl: string;
+  expiresIn: number;
+};
 
 export default function TransactionPage() {
   const { txId } = useParams<{ txId: string }>();
@@ -16,6 +30,8 @@ export default function TransactionPage() {
   const [proofFile, setProofFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [proofPreviews, setProofPreviews] = useState<{ buyer?: string; seller?: string }>({});
+  const [proofPreviewRefresh, setProofPreviewRefresh] = useState(0);
   const verifyTriggered = useRef(false);
 
   const loadTx = useCallback(async () => {
@@ -49,9 +65,53 @@ export default function TransactionPage() {
     }
   }, [tx?.status, tx?.id]);
 
-  const isBuyer = tx && address === tx.buyer_wallet_address;
-  const isSeller = tx && address === tx.seller_wallet_address;
+  const isBuyer = tx && walletsMatch(address, tx.buyer_wallet_address);
+  const isSeller = tx && walletsMatch(address, tx.seller_wallet_address);
   const myProof = isBuyer ? tx?.buyer_proof : isSeller ? tx?.seller_proof : null;
+
+  useEffect(() => {
+    const interval = setInterval(() => setProofPreviewRefresh((value) => value + 1), 90_000);
+    return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    const loadProofPreviews = async () => {
+      if (!address || !tx?.id) {
+        setProofPreviews({});
+        return;
+      }
+      if (!tx.buyer_proof_image_url && !tx.seller_proof_image_url) {
+        setProofPreviews({});
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/p2p-transaction-proofs/signed-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            wallet_address: address,
+            transaction_id: tx.id,
+          }),
+        });
+        const payload = await res.json();
+        if (!res.ok) {
+          setProofPreviews({});
+          return;
+        }
+        const next: { buyer?: string; seller?: string } = {};
+        for (const item of (payload.urls || []) as SignedProofUrl[]) {
+          if (item.side === 'buyer') next.buyer = item.signedUrl;
+          if (item.side === 'seller') next.seller = item.signedUrl;
+        }
+        setProofPreviews(next);
+      } catch {
+        setProofPreviews({});
+      }
+    };
+
+    loadProofPreviews();
+  }, [address, tx?.id, tx?.buyer_proof_image_url, tx?.seller_proof_image_url, proofPreviewRefresh]);
 
   const handleSubmitProof = async () => {
     if (!address || !tx) return;
@@ -60,26 +120,60 @@ export default function TransactionPage() {
     setSubmitting(true);
     setError('');
 
-    let imageUrl: string | null = null;
+    let imagePath: string | null = null;
     if (proofFile) {
-      const fileName = `${tx.id}-${address}-${Date.now()}.${proofFile.name.split('.').pop()}`;
-      const { error: uploadError } = await supabase.storage
-        .from('p2p-transaction-proofs')
-        .upload(fileName, proofFile);
-      if (uploadError) {
-        setError(uploadError.message);
+      try {
+        const mimeType = resolveProofMimeType(proofFile);
+        if (!mimeType) {
+          throw new Error('Only JPEG, PNG, WebP, HEIC, and HEIF images are allowed');
+        }
+        if (proofFile.size <= 0 || proofFile.size > P2P_TRANSACTION_PROOF_MAX_BYTES) {
+          throw new Error('Each proof image must be 5 MB or smaller');
+        }
+
+        const signedRes = await fetch('/api/p2p-transaction-proofs/upload-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            wallet_address: address,
+            transaction_id: tx.id,
+            content_type: mimeType,
+            file_size: proofFile.size,
+            file_name: proofFile.name,
+          }),
+        });
+        const signed = await signedRes.json();
+        if (!signedRes.ok) throw new Error(signed.error || 'Failed to start proof upload');
+
+        const { error: uploadError } = await supabase.storage
+          .from(P2P_TRANSACTION_PROOFS_BUCKET)
+          .uploadToSignedUrl(signed.path, signed.token, proofFile, { contentType: mimeType });
+        if (uploadError) throw uploadError;
+
+        const completeRes = await fetch('/api/p2p-transaction-proofs/complete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            wallet_address: address,
+            transaction_id: tx.id,
+            path: signed.path,
+          }),
+        });
+        const complete = await completeRes.json();
+        if (!completeRes.ok) throw new Error(complete.error || 'Proof upload verification failed');
+        imagePath = complete.path as string;
+      } catch (err: any) {
+        setError(err.message || 'Failed to upload proof image');
         setSubmitting(false);
         return;
       }
-      const { data: urlData } = supabase.storage.from('p2p-transaction-proofs').getPublicUrl(fileName);
-      imageUrl = urlData.publicUrl;
     }
 
     const { error } = await (supabase.rpc as any)('submit_p2p_transaction_proof', {
       p_transaction_id: tx.id,
       p_wallet_address: address,
       p_proof: proofText,
-      p_proof_image_url: imageUrl,
+      p_proof_image_url: imagePath,
     });
     setSubmitting(false);
 
@@ -141,7 +235,7 @@ export default function TransactionPage() {
           />
           <input
             type="file"
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif"
             onChange={(e) => setProofFile(e.target.files?.[0] || null)}
             style={{ fontSize: '13px', color: 'rgba(232,244,253,0.5)' }}
           />
@@ -152,6 +246,28 @@ export default function TransactionPage() {
           >
             {submitting ? 'Submitting...' : 'Submit Proof'}
           </button>
+        </div>
+      )}
+
+      {(proofPreviews.buyer || proofPreviews.seller) && (
+        <div style={{ padding: '16px', borderRadius: '8px', background: '#070d14', border: '1px solid rgba(0,179,247,0.12)', marginBottom: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <h3 style={{ fontSize: '14px', fontWeight: 700 }}>Proof images</h3>
+          {proofPreviews.buyer && (
+            <div>
+              <p style={{ fontSize: '12px', color: 'rgba(232,244,253,0.5)', marginBottom: '6px' }}>Buyer proof</p>
+              <a href={proofPreviews.buyer} target="_blank" rel="noreferrer">
+                <img src={proofPreviews.buyer} alt="Buyer proof" style={{ width: '100%', borderRadius: '8px', border: '1px solid rgba(0,179,247,0.12)' }} />
+              </a>
+            </div>
+          )}
+          {proofPreviews.seller && (
+            <div>
+              <p style={{ fontSize: '12px', color: 'rgba(232,244,253,0.5)', marginBottom: '6px' }}>Seller proof</p>
+              <a href={proofPreviews.seller} target="_blank" rel="noreferrer">
+                <img src={proofPreviews.seller} alt="Seller proof" style={{ width: '100%', borderRadius: '8px', border: '1px solid rgba(0,179,247,0.12)' }} />
+              </a>
+            </div>
+          )}
         </div>
       )}
 
