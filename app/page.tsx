@@ -1,11 +1,13 @@
 'use client'
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { EVM_CHAINS } from '@/lib/evmChains'
+import { EVM_CHAINS, getChain } from '@/lib/evmChains'
+import { isGaslessChain } from '@/lib/gasless'
+import { getEvmEip1193Provider, isUserRejected, signPreparedCalls } from '@/lib/clientGaslessSend'
 import styles from './page.module.css'
 import SmartWalletConnect from '@/components/SmartWalletConnect'
 import { Connection, PublicKey, Transaction, SystemProgram } from '@solana/web3.js'
 import { useStandardWallets, useSignAndSendTransaction, useWallets as useSolanaWallets } from '@privy-io/react-auth/solana'
-import { usePrivy } from '@privy-io/react-auth'
+import { usePrivy, useWallets, useSign7702Authorization } from '@privy-io/react-auth'
 import { useAppKitAccount, useAppKitConnections } from '@reown/appkit/react'
 import { useRouter } from 'next/navigation'
 
@@ -78,6 +80,8 @@ function TotpQr({ email }: { email: string }) {
 
 export default function TheWall() {
   const { logout: privyLogout } = usePrivy()
+  const { wallets: ethWallets } = useWallets()
+  const { signAuthorization } = useSign7702Authorization()
   const extWalletConnected = false, extWalletAddress = undefined; // TEMP debug
   const extWalletConnections: {accounts?: {address?: string}[]}[] = []; // TEMP debug
   const extWalletName = undefined; // TEMP debug
@@ -214,6 +218,8 @@ export default function TheWall() {
   const [sendLoading, setSendLoading] = useState(false)
   const [sendError, setSendError]     = useState('')
   const [sendSuccess, setSendSuccess] = useState('')
+  const [sendGaslessAvailable, setSendGaslessAvailable] = useState(false)
+  const [sendGasNote, setSendGasNote] = useState('')
   // FIX 1: Address book state - loads from localStorage correctly
   const [addressBook, setAddressBook] = useState<{name:string;address:string}[]>([])
   const [swap, setSwap] = useState<SwapState>({ fromToken:'ETH', toToken:'USDC', amount:'', estimatedOut:'', loading:false, error:'', success:'', priceImpact:0, route:'', simStatus:'idle', simGas:'', simError:'' })
@@ -259,6 +265,37 @@ export default function TheWall() {
       setWalletData({...ed,solBalance:sd.solBalance||0,arbBalance:ad.result?parseInt(ad.result,16)/1e18:0,monadBalance:ed.monadBalance||0,baseBalance:ed.baseBalance||0})
     } catch {}
   }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    const supported = isGaslessChain(sendChain)
+    if (!supported) {
+      setSendGaslessAvailable(false)
+      setSendGasNote('Standard network fee · this chain is not gasless-eligible')
+      return
+    }
+    setSendGasNote('Checking gas sponsorship…')
+    fetch('/api/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'gasless-status', chain: sendChain }),
+    })
+      .then(r => r.json())
+      .then(d => {
+        if (cancelled) return
+        const available = Boolean(d?.sponsorshipAvailable)
+        setSendGaslessAvailable(available)
+        setSendGasNote(available
+          ? 'Gasless ⚡ · sponsored when eligible'
+          : 'Network fee · sponsorship unavailable, wallet pays gas')
+      })
+      .catch(() => {
+        if (cancelled) return
+        setSendGaslessAvailable(false)
+        setSendGasNote('Network fee · sponsorship unavailable, wallet pays gas')
+      })
+    return () => { cancelled = true }
+  }, [sendChain])
 
   // Capture ?ref= param on load and store pending referral
   useEffect(() => {
@@ -704,10 +741,20 @@ export default function TheWall() {
         const unsignedTxB64 = Buffer.from(tx.serialize({ requireAllSignatures: false, verifySignatures: false })).toString('base64')
         const sponsorRes = await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'sponsor',chain:'SOL',serializedTransaction:unsignedTxB64})})
         const sponsorData = await sponsorRes.json()
-        if(!sponsorData.success){ setSendError(sponsorData.error||'Gas sponsorship failed'); setSendLoading(false); return }
-        const sponsoredTxBytes = new Uint8Array(Buffer.from(sponsorData.serializedTransaction, 'base64'))
-        await signAndSendTransaction({ transaction: sponsoredTxBytes, wallet: solWallet, chain: 'solana:mainnet' as any })
-        setSendSuccess(`✅ ${sendAmount} SOL → ${sendTo.slice(0,8)}... · FREE ⚡`)
+        let usedGasless = false
+        if(sponsorData.success && sponsorData.serializedTransaction){
+          const sponsoredTxBytes = new Uint8Array(Buffer.from(sponsorData.serializedTransaction, 'base64'))
+          await signAndSendTransaction({ transaction: sponsoredTxBytes, wallet: solWallet, chain: 'solana:mainnet' as any })
+          usedGasless = true
+        } else if(sponsorData.fallback){
+          const userPaidBytes = new Uint8Array(Buffer.from(unsignedTxB64, 'base64'))
+          await signAndSendTransaction({ transaction: userPaidBytes, wallet: solWallet, chain: 'solana:mainnet' as any })
+          setSendGaslessAvailable(false)
+          setSendGasNote('Network fee · sponsorship unavailable, wallet pays gas')
+        } else {
+          setSendError(sponsorData.error||'Send failed'); setSendLoading(false); return
+        }
+        setSendSuccess(`✅ ${sendAmount} SOL → ${sendTo.slice(0,8)}... · ${usedGasless ? 'FREE ⚡' : 'network fee'}`)
         setSendAmount(''); setSendTo('')
 
         if(d.fee?.lamports > 0){
@@ -723,14 +770,94 @@ export default function TheWall() {
             if(feeSponsorData.success){
               const sponsoredFeeTxBytes = new Uint8Array(Buffer.from(feeSponsorData.serializedTransaction, 'base64'))
               await signAndSendTransaction({ transaction: sponsoredFeeTxBytes, wallet: solWallet, chain: 'solana:mainnet' as any })
+            } else if(feeSponsorData.fallback){
+              const userPaidFeeBytes = new Uint8Array(Buffer.from(unsignedFeeTxB64, 'base64'))
+              await signAndSendTransaction({ transaction: userPaidFeeBytes, wallet: solWallet, chain: 'solana:mainnet' as any })
             }
           } catch {}
         }
-      } else {
+      } else if(sendChain==='BTC'){
         const r=await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'prepare',chain:sendChain,to:sendTo,amount:sendAmount,from:user?.address||''})})
         const d=await r.json()
-        if(d.success){setSendSuccess(`✅ ${sendAmount} ${sendChain} → ${sendTo.slice(0,8)}... · FREE ⚡`);setSendAmount('');setSendTo('')}
+        if(d.success){setSendSuccess(`✅ ${sendAmount} ${sendChain} → ${sendTo.slice(0,8)}...`);setSendAmount('');setSendTo('')}
         else setSendError(d.error||'Send failed')
+      } else {
+        const fromAddr = user?.address || ''
+        if(!fromAddr){ setSendError('Wallet not connected'); setSendLoading(false); return }
+        const chainCfg = getChain(sendChain)
+        const privyWallet = ethWallets.find((w: any) => w.walletClientType === 'privy') || ethWallets[0] || null
+        const provider = await getEvmEip1193Provider({
+          walletType: user?.type,
+          privyWallet,
+          chainId: chainCfg?.chainId,
+        })
+        const signPersonal = async (rawHex: string) => {
+          return provider.request({ method: 'personal_sign', params: [rawHex, fromAddr] })
+        }
+        const signTypedData = async (payload: unknown) => {
+          return provider.request({ method: 'eth_signTypedData_v4', params: [fromAddr, typeof payload === 'string' ? payload : JSON.stringify(payload)] })
+        }
+        const sign7702 = async (input: { contractAddress: string; chainId: number; nonce: number }) => {
+          try {
+            const signed = await signAuthorization({
+              contractAddress: input.contractAddress as `0x${string}`,
+              chainId: input.chainId,
+              nonce: input.nonce,
+            }, { address: fromAddr })
+            return { r: signed.r, s: signed.s, yParity: signed.yParity }
+          } catch (e) {
+            if (isUserRejected(e)) throw e
+            const fallback = await provider.request({
+              method: 'eth_signAuthorization',
+              params: [{ address: input.contractAddress, chainId: '0x' + input.chainId.toString(16), nonce: '0x' + input.nonce.toString(16) }],
+            }).catch(() => null)
+            if (fallback?.r && fallback?.s) return { r: fallback.r, s: fallback.s, yParity: fallback.yParity ?? 0 }
+            throw e
+          }
+        }
+
+        let sentGasless = false
+        if (isGaslessChain(sendChain)) {
+          try {
+            const prepGasless = await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'prepare-gasless',chain:sendChain,to:sendTo,amount:sendAmount,from:fromAddr})})
+            const gaslessPrep = await prepGasless.json()
+            if (gaslessPrep.success && gaslessPrep.preparedCalls) {
+              const signedCalls = await signPreparedCalls(gaslessPrep.preparedCalls, { address: fromAddr, signPersonal, signTypedData, sign7702 })
+              const sendGasless = await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'send-gasless',chain:sendChain,preparedCalls:signedCalls})})
+              const gaslessSent = await sendGasless.json()
+              if (gaslessSent.success) {
+                sentGasless = true
+                const hashNote = gaslessSent.txHash ? ` · ${String(gaslessSent.txHash).slice(0,10)}...` : ''
+                setSendSuccess(`✅ ${sendAmount} ${sendChain} → ${sendTo.slice(0,8)}... · FREE ⚡${hashNote}`)
+                setSendAmount(''); setSendTo('')
+              }
+            }
+          } catch (e) {
+            if (isUserRejected(e)) throw e
+          }
+        }
+
+        if (!sentGasless) {
+          const r=await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'prepare',chain:sendChain,to:sendTo,amount:sendAmount,from:fromAddr})})
+          const d=await r.json()
+          if(!d.success){ setSendError(d.error||'Send failed'); setSendLoading(false); return }
+          const { BrowserProvider } = await import('ethers')
+          const ethersProvider = new BrowserProvider(provider)
+          const signer = await ethersProvider.getSigner()
+          const txResponse = await signer.sendTransaction({
+            to: d.tx.to,
+            value: d.tx.value,
+            nonce: d.tx.nonce ? parseInt(d.tx.nonce, 16) : undefined,
+            gasPrice: d.tx.gasPrice,
+            gasLimit: d.tx.gasLimit,
+          })
+          setSendGaslessAvailable(false)
+          setSendGasNote(isGaslessChain(sendChain)
+            ? 'Network fee · sponsorship unavailable, wallet pays gas'
+            : 'Standard network fee · this chain is not gasless-eligible')
+          setSendSuccess(`✅ ${sendAmount} ${sendChain} → ${sendTo.slice(0,8)}... · network fee · ${txResponse.hash.slice(0,10)}...`)
+          setSendAmount(''); setSendTo('')
+        }
       }
     } catch (e: any) {
       console.error('SEND_ERROR_FULL:', e)
@@ -896,7 +1023,7 @@ const ChainIcon = ({ id }: { id: string }) => {
         {sendTab==='send'&&<div>
           <div style={{marginBottom:12}}><div style={s.label}>SELECT CHAIN</div><div style={{display:'flex',gap:8,flexWrap:'wrap',padding:'10px 4px'}}>{SEND_CHAINS.map(c=><button key={c.id} onClick={()=>setSendChain(c.id)} title={c.id} style={{display:'flex',flexDirection:'column',alignItems:'center',gap:4,width:58,padding:'8px 4px',border:'1px solid',borderColor:sendChain===c.id?c.color:'var(--border)',borderRadius:14,background:sendChain===c.id?`radial-gradient(circle at 50% 30%, ${c.color}33, var(--bg3))`:'var(--bg3)',boxShadow:sendChain===c.id?`0 0 14px ${c.color}66, inset 0 0 8px ${c.color}22`:'none',cursor:'pointer',transition:'all 0.2s'}}><span style={{fontSize:'1.15rem',lineHeight:1}}>{c.label.split(' ')[0]}</span><span style={{fontSize:'0.55rem',fontWeight:700,color:sendChain===c.id?c.color:'var(--text-muted)',...s.mono,letterSpacing:'0.02em'}}>{c.id}</span></button>)}</div></div>
           <div style={{marginBottom:12}}><div style={s.label}>TO ADDRESS</div><input className={styles.searchInput} placeholder={sendChain==='SOL'?'SOL...':sendChain==='BTC'?'BTC...':'0x...'} value={sendTo} onChange={e=>setSendTo(e.target.value)}/></div>
-          <div style={{marginBottom:16}}><div style={s.label}>AMOUNT</div><div style={{position:'relative'}}><input className={styles.searchInput} placeholder="0.00" type="number" value={sendAmount} onChange={e=>setSendAmount(e.target.value)} style={{width:'100%',paddingRight:60}}/><span style={{position:'absolute',right:12,top:'50%',transform:'translateY(-50%)',fontSize:'0.75rem',color:SEND_CHAINS.find(c=>c.id===sendChain)?.color,...s.mono,fontWeight:700}}>{sendChain}</span></div>{sendAmount&&prices[sendChain]&&<div style={{fontSize:'0.68rem',...s.muted,marginTop:4}}>≈ ${(parseFloat(sendAmount||'0')*(prices[sendChain]?.price||0)).toFixed(2)} · FREE ⚡</div>}</div>
+          <div style={{marginBottom:16}}><div style={s.label}>AMOUNT</div><div style={{position:'relative'}}><input className={styles.searchInput} placeholder="0.00" type="number" value={sendAmount} onChange={e=>setSendAmount(e.target.value)} style={{width:'100%',paddingRight:60}}/><span style={{position:'absolute',right:12,top:'50%',transform:'translateY(-50%)',fontSize:'0.75rem',color:SEND_CHAINS.find(c=>c.id===sendChain)?.color,...s.mono,fontWeight:700}}>{sendChain}</span></div>{sendAmount&&prices[sendChain]&&<div style={{fontSize:'0.68rem',...s.muted,marginTop:4}}>≈ ${(parseFloat(sendAmount||'0')*(prices[sendChain]?.price||0)).toFixed(2)}</div>}<div style={{marginTop:8,display:'inline-flex',alignItems:'center',gap:6,padding:'5px 8px',borderRadius:999,border:'1px solid',borderColor:sendGaslessAvailable?'rgba(0,255,136,0.35)':'rgba(255,215,0,0.28)',background:sendGaslessAvailable?'rgba(0,255,136,0.08)':'rgba(255,215,0,0.06)',color:sendGaslessAvailable?'#00ff88':'#ffd700',fontSize:'0.62rem',...s.mono}}>{sendGaslessAvailable?'⚡ GASLESS':'⛽ NETWORK FEE'} · {sendGasNote || (isGaslessChain(sendChain)?'Checking sponsorship…':'Standard network fee')}</div></div>
 
           {/* FIX 4: Address book with label + delete button */}
           {addressBook.length>0&&<div style={{marginBottom:12}}>
@@ -924,7 +1051,7 @@ const ChainIcon = ({ id }: { id: string }) => {
 
           {sendError&&<div style={{padding:'10px',background:'rgba(255,68,102,0.08)',border:'1px solid rgba(255,68,102,0.2)',borderRadius:8,color:'#ff4466',fontSize:'0.75rem',marginBottom:12}}>⚠ {sendError}</div>}
           {sendSuccess&&<div style={{padding:'10px',background:'rgba(0,255,136,0.05)',border:'1px solid rgba(0,255,136,0.2)',borderRadius:8,color:'#00ff88',fontSize:'0.75rem',marginBottom:12}}>{sendSuccess}</div>}
-          <button className={styles.searchBtn} style={{width:'100%',padding:'13px'}} onClick={handleSend} disabled={sendLoading||!sendTo||!sendAmount}>{sendLoading?'⏳ Processing...':`📤 Send ${sendChain} · FREE ⚡`}</button>
+          <button className={styles.searchBtn} style={{width:'100%',padding:'13px'}} onClick={handleSend} disabled={sendLoading||!sendTo||!sendAmount}>{sendLoading?'⏳ Processing...':`📤 Send ${sendChain} · ${sendGaslessAvailable?'FREE ⚡':'NETWORK FEE'}`}</button>
         </div>}
         {sendTab==='receive'&&<div style={{textAlign:'center'}}>
           <div style={{marginBottom:12,display:'flex',gap:6,justifyContent:'center'}}>

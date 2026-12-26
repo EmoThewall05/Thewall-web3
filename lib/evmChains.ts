@@ -2,6 +2,8 @@
 // Unified EVM chain config — constellation/orbit theme
 // chainId: 0 aayittullath verify cheyyendath (puthiya/less-common chains, official docs nokkanam)
 
+export type EvmGaslessProvider = 'alchemy-bso' | 'alchemy-paymaster'
+
 export interface EvmChain {
   id: string
   label: string
@@ -10,6 +12,24 @@ export interface EvmChain {
   chainId: number
   alchemyNetwork: string   // Alchemy network slug (RPC path)
   emoji: string
+  gaslessSupported: boolean
+  gaslessProvider?: EvmGaslessProvider
+}
+
+const BSO_CHAIN_IDS = new Set([
+  'ETH', 'ARB', 'OP', 'BASE', 'MATIC', 'MON', 'BNB', 'OPBNB', 'CELO', 'CRONOS',
+  'BERA', 'APE', 'SONEIUM', 'FRAX', 'INK', 'UNICHAIN', 'SHAPE', 'GENSYN',
+  'HYPERLIQUID', 'PLASMA', 'EDGE', 'STABLE',
+])
+
+function withGasless(chain: Omit<EvmChain, 'gaslessSupported' | 'gaslessProvider'>): EvmChain {
+  if (chain.id === 'MEGAETH') {
+    return { ...chain, gaslessSupported: true, gaslessProvider: 'alchemy-paymaster' }
+  }
+  if (BSO_CHAIN_IDS.has(chain.id)) {
+    return { ...chain, gaslessSupported: true, gaslessProvider: 'alchemy-bso' }
+  }
+  return { ...chain, gaslessSupported: false }
 }
 
 export const EVM_CHAINS: EvmChain[] = [
@@ -48,8 +68,12 @@ export const EVM_CHAINS: EvmChain[] = [
   { id: 'CROSSFI',    label: 'CrossFi',       symbol: 'XFI',   color: '#2b5cff', chainId: 4158,      alchemyNetwork: 'crossfi-mainnet',   emoji: '💱' },
   { id: 'METIS',      label: 'Metis',         symbol: 'METIS', color: '#00d4c8', chainId: 1088,      alchemyNetwork: 'metis-mainnet',     emoji: '🗿' },
   { id: 'STABLE',     label: 'Stable',        symbol: 'USDT0', color: '#00b386', chainId: 988,       alchemyNetwork: 'stable-mainnet',    emoji: '⚓' },
-]
+].map(withGasless)
 
 export function getChain(id: string): EvmChain | undefined {
   return EVM_CHAINS.find(c => c.id === id)
+}
+
+export function isEvmGaslessChain(id: string): boolean {
+  return Boolean(getChain(id)?.gaslessSupported)
 }

@@ -7,6 +7,7 @@ import { WalletProvider } from './context/wallet'
 import Providers from './providers'
 import SWRegister from './sw-register'
 import EmowallAIChatWrapper from '@/components/EmowallAIChatWrapper'
+import GaslessConsentBanner from '@/components/GaslessConsentBanner'
 import { Analytics } from '@vercel/analytics/next'
 
 export const metadata: Metadata = {
@@ -41,6 +42,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             <SWRegister />
             {children}
             <EmowallAIChatWrapper />
+            <GaslessConsentBanner />
           </WalletProvider>
         </Providers>
         <Analytics />
