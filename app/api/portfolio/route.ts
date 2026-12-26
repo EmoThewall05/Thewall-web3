@@ -2,11 +2,12 @@ export const runtime = 'edge'
 
 import { NextRequest, NextResponse } from 'next/server'
 
-const EVM_NETWORKS = ['eth-mainnet', 'base-mainnet', 'polygon-mainnet'] as const
+const EVM_NETWORKS = ['eth-mainnet', 'base-mainnet', 'polygon-mainnet', 'elysium-mainnet'] as const
 const EVM_RPC: Record<(typeof EVM_NETWORKS)[number], string> = {
   'eth-mainnet': 'eth-mainnet',
   'base-mainnet': 'base-mainnet',
   'polygon-mainnet': 'polygon-mainnet',
+  'elysium-mainnet': 'elysium-mainnet',
 }
 
 function alchemyKey() {
@@ -59,6 +60,7 @@ async function fetchEvmPortfolio(address: string) {
     'eth-mainnet': 'https://ethereum.publicnode.com',
     'base-mainnet': 'https://base.publicnode.com',
     'polygon-mainnet': 'https://polygon-bor.publicnode.com',
+    'elysium-mainnet': 'https://rpc.elysium.kinetiq.xyz',
   }
 
   const tokens: unknown[] = []

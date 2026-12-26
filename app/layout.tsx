@@ -12,7 +12,7 @@ import { Analytics } from '@vercel/analytics/next'
 
 export const metadata: Metadata = {
   title: '⬡ THE WALL',
-  description: '37-Chain Gasless Web3 Wallet — No Seed Phrase • Emowall AI Guardian',
+  description: '38-Chain Gasless Web3 Wallet — No Seed Phrase • Emowall AI Guardian',
   manifest: '/manifest.json',
   themeColor: '#FF5500',
   appleWebApp: {

@@ -25,6 +25,7 @@ const EXPLORERS: Record<string, string> = {
   UNICHAIN: 'https://uniscan.xyz/tx/', SHAPE: 'https://shapescan.xyz/tx/', ANIME: 'https://explorer.anime.xyz/tx/',
   MEGAETH: 'https://megaexplorer.xyz/tx/', GENSYN: 'https://explorer.gensyn.ai/tx/', STORY: 'https://storyscan.xyz/tx/',
   HYPERLIQUID: 'https://hyperliquid.cloud.blockscout.com/tx/', PLASMA: 'https://explorer.plasma.to/tx/', EDGE: 'https://explorer.edge.network/tx/',
+  ELYSIUM: 'https://elysium.kinetiq.xyz/tx/',
 }
 function explorerFor(chain: string, txHash: string) {
   return chain === 'SOL' ? `https://solscan.io/tx/${txHash}` : `${EXPLORERS[chain] || 'https://etherscan.io/tx/'}${txHash}`
@@ -47,6 +48,7 @@ const EVM_PUBLIC_RPC: Record<string, string> = {
   BASE: 'https://base.publicnode.com',
   MATIC: 'https://polygon-bor.publicnode.com',
   BNB: 'https://bsc.publicnode.com',
+  ELYSIUM: 'https://rpc.elysium.kinetiq.xyz',
 }
 
 function evmAlchemyKeys(chain: string): string[] {

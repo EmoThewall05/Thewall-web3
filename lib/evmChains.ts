@@ -19,7 +19,7 @@ export interface EvmChain {
 const BSO_CHAIN_IDS = new Set([
   'ETH', 'ARB', 'OP', 'BASE', 'MATIC', 'MON', 'BNB', 'OPBNB', 'CELO', 'CRONOS',
   'BERA', 'APE', 'SONEIUM', 'FRAX', 'INK', 'UNICHAIN', 'SHAPE', 'GENSYN',
-  'HYPERLIQUID', 'PLASMA', 'EDGE', 'STABLE',
+  'HYPERLIQUID', 'PLASMA', 'EDGE', 'STABLE', 'ELYSIUM',
 ])
 
 function withGasless(chain: Omit<EvmChain, 'gaslessSupported' | 'gaslessProvider'>): EvmChain {
@@ -68,6 +68,7 @@ export const EVM_CHAINS: EvmChain[] = [
   { id: 'CROSSFI',    label: 'CrossFi',       symbol: 'XFI',   color: '#2b5cff', chainId: 4158,      alchemyNetwork: 'crossfi-mainnet',   emoji: '💱' },
   { id: 'METIS',      label: 'Metis',         symbol: 'METIS', color: '#00d4c8', chainId: 1088,      alchemyNetwork: 'metis-mainnet',     emoji: '🗿' },
   { id: 'STABLE',     label: 'Stable',        symbol: 'USDT0', color: '#00b386', chainId: 988,       alchemyNetwork: 'stable-mainnet',    emoji: '⚓' },
+  { id: 'ELYSIUM',    label: 'Elysium Mainnet', symbol: 'HYPE', color: '#d4af37', chainId: 99901,    alchemyNetwork: 'elysium-mainnet',   emoji: '🏛️' },
 ].map(withGasless)
 
 export function getChain(id: string): EvmChain | undefined {

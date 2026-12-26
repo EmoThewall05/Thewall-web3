@@ -7,6 +7,7 @@ const RPC: Record<string, string> = {
   'polygon-mainnet': `https://polygon-mainnet.g.alchemy.com/v2/${KEY}`,
   'bnb-mainnet':     `https://bnb-mainnet.g.alchemy.com/v2/${KEY}`,
   'arb-mainnet':     `https://arb-mainnet.g.alchemy.com/v2/${KEY}`,
+  'elysium-mainnet': `https://elysium-mainnet.g.alchemy.com/v2/${KEY}`,
 };
 
 async function alchemyPost(url: string, method: string, params: unknown[]) {

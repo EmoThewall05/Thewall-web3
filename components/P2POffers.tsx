@@ -21,6 +21,7 @@ const CURRENCIES = [
   'ZORA', 'CELO', 'CRO', 'BERA', 'APE', 'SONEIUM', 'FRAX', 'INK', 'BOBA', 'XLAYER',
   'UNI-CHAIN', 'SHAPE', 'ANIME', 'MEGAETH', 'GENSYN', 'STORY', 'HYPE', 'PLASMA',
   'EDGE', 'MYTHOS', 'SCROLL', 'SONIC', 'SEI', 'ABSTRACT', 'XFI', 'METIS', 'STABLE',
+  'ELYSIUM',
 ];
 
 const card: CSSProperties = {
