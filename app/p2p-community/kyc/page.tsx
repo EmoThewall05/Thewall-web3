@@ -111,6 +111,7 @@ export default function OwnerKycPage() {
       });
       if (rpcError) throw rpcError;
 
+      setExistingStatus('pending');
       setDone(true);
     } catch (err: any) {
       setError(err.message || 'KYC submission failed');
@@ -136,7 +137,7 @@ export default function OwnerKycPage() {
     return <div style={wrap}><p style={{ color: '#9ca3af' }}>Checking KYC status...</p></div>;
   }
 
-  if (existingStatus === 'verified' || done) {
+  if (existingStatus === 'verified') {
     return (
       <div style={wrap}>
         <h2 style={{ color: '#00ff88', fontSize: 20, marginBottom: 8 }}>✅ KYC Verified</h2>
@@ -149,6 +150,17 @@ export default function OwnerKycPage() {
         >
           Create Community
         </button>
+      </div>
+    );
+  }
+
+  if (existingStatus === 'pending' || done) {
+    return (
+      <div style={wrap}>
+        <h2 style={{ color: '#f5c542', fontSize: 20, marginBottom: 8 }}>KYC Submitted — Pending Review</h2>
+        <p style={{ color: '#9ca3af', fontSize: 14, marginBottom: 20 }}>
+          Your documents were submitted and are waiting for review. You can create a P2P community after KYC is approved.
+        </p>
       </div>
     );
   }
@@ -217,7 +229,7 @@ export default function OwnerKycPage() {
         </button>
 
         <p style={{ fontSize: 11, color: 'rgba(232,244,253,0.3)', textAlign: 'center' }}>
-          🦋 Verification is currently simulated for testing — real document checks coming soon.
+          🦋 Submissions are reviewed before approval.
         </p>
       </div>
     </div>
