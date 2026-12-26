@@ -95,7 +95,7 @@ export async function GET(req: Request) {
 
     if (!address) return NextResponse.json({ error: 'Address required' }, { status: 400 })
 
-    // Generic: all 27 EVM_CHAINS in parallel
+    // Generic: all EVM_CHAINS in parallel
     const evmResults = await Promise.all(
       EVM_CHAINS.map(c => getEvmBalance(evmRpcUrl(c.id), address))
     )
@@ -141,7 +141,7 @@ export async function GET(req: Request) {
       crossfiBalance,
       metisBalance,
       stableBalance,
-      // Generic — every EVM_CHAINS balance by chain id (ETH, ARB, OP, BASE, MATIC, MON, BNB, OPBNB, ZORA, CELO, CRONOS, BERA, APE, SONEIUM, FRAX, INK, BOBA, XLAYER, UNICHAIN, SHAPE, ANIME, MEGAETH, GENSYN, STORY, HYPERLIQUID, PLASMA, EDGE)
+      // Generic — every EVM_CHAINS balance by chain id (includes ELYSIUM)
       balances,
       // Tokens
       tokenBalances,

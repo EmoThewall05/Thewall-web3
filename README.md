@@ -9,7 +9,7 @@
 
 
 
-![Chains](https://img.shields.io/badge/Chains-37-cyan?style=flat-square)
+![Chains](https://img.shields.io/badge/Chains-38-cyan?style=flat-square)
 
 
 
@@ -55,8 +55,8 @@ Built entirely on phone using **Termux + Acode**
 |---|---|
 | 🔐 No Seed Phrase | Email + Google Auth, Passkey & Smart Wallet login (Reown AppKit) |
 | 🪐 Smart Wallet | Create a gasless Smart Wallet via Email/Passkey — no browser extension needed |
-| ⚡ Gasless | Zero gas fees via Alchemy Gas Manager on 24 networks (Solana + 23 EVM chains) |
-| 🌌 37 Chains | Constellation/orbit-style chain selector — SOL, BTC + 35 EVM chains |
+| ⚡ Gasless | Zero gas fees via Alchemy Gas Manager on 25 networks (Solana + 24 EVM chains) |
+| 🌌 38 Chains | Constellation/orbit-style chain selector — SOL, BTC + 36 EVM chains |
 | 👑 Premium | Subscription tier — lower fees, higher claim limits, priority perks |
 | 👥 Copy Trading | Follow top traders or become a Leader — mirror trades automatically |
 | 💰 Token Balances | Real-time multi-chain token balance tracking |
@@ -80,9 +80,9 @@ Built entirely on phone using **Termux + Acode**
 
 ---
 
-## ⛓️ Supported Chains (37)
+## ⛓️ Supported Chains (38)
 
-Gasless-eligible chains use Alchemy's Gas Manager where policy support is enabled per chain. The shared list lives in `lib/gasless.ts` (Solana + 22 BSO EVM chains + MegaETH onchain paymaster). Unsupported EVM chains stay standard gas-paid sends. If `ALCHEMY_GAS_POLICY_ID` is missing or sponsorship is declined, the send flow falls back to user-paid gas.
+Gasless-eligible chains use Alchemy's Gas Manager where policy support is enabled per chain. The shared list lives in `lib/gasless.ts` (Solana + 23 BSO EVM chains + MegaETH onchain paymaster). Unsupported EVM chains stay standard gas-paid sends. If `ALCHEMY_GAS_POLICY_ID` is missing or sponsorship is declined, the send flow falls back to user-paid gas.
 
 **Core**
 
@@ -97,7 +97,7 @@ Gasless-eligible chains use Alchemy's Gas Manager where policy support is enable
 
 **Extended EVM chains**
 
-OP Mainnet · Polygon PoS · BNB Chain · opBNB · Zora · Celo · Cronos · Berachain · ApeChain · Soneium · Fraxtal · Ink · Boba Network · X Layer · Unichain · Shape · Anime · MegaETH · Gensyn · DATA Network (Story) · Hyperliquid · Plasma · Edge · Mythos · Scroll · Sonic · Sei · Abstract · CrossFi · Metis · Stable
+OP Mainnet · Polygon PoS · BNB Chain · opBNB · Zora · Celo · Cronos · Berachain · ApeChain · Soneium · Fraxtal · Ink · Boba Network · X Layer · Unichain · Shape · Anime · MegaETH · Gensyn · DATA Network (Story) · Hyperliquid · Plasma · Edge · Mythos · Scroll · Sonic · Sei · Abstract · CrossFi · Metis · Stable · Elysium Mainnet
 
 All EVM chains route through a single unified config (`lib/evmChains.ts`) — chain ID, Alchemy network slug, symbol, and color per chain — so new chains can be added without touching send/balance/price logic individually.
 
@@ -109,7 +109,7 @@ All EVM chains route through a single unified config (`lib/evmChains.ts`) — ch
 |---|---|
 | Framework | Next.js 15 + React 19 |
 | Language | TypeScript 5.0 |
-| RPC + Gas | Alchemy (37 chains, unified config) |
+| RPC + Gas | Alchemy (38 chains, unified config) |
 | Wallet Connect | Reown AppKit — email, social, Passkey, Smart Wallet, 530+ wallets |
 | Token Swap | 1inch DEX Aggregator |
 | Cross-chain Bridge | LI.FI Protocol |
@@ -307,14 +307,14 @@ GET  /api/ai/alerts
 [ ] Hardware wallet support
 [ ] Ddott.TV deep integration — in-app wallet widget
 [ ] EmoCoins staking
-[x] Expand gas sponsorship to Alchemy-supported chains (24 networks)
+[x] Expand gas sponsorship to Alchemy-supported chains (25 networks)
 [ ] Copy Trading performance analytics
 👤 Creator
 Thewin (Emobies05)
 🇮🇳 India → 🇦🇪 Dubai
 Self-taught developer
 Built entirely on phone using Termux + Acode
-Journey: 0 coding knowledge → Production Web3 wallet with 37-chain gasless support
+Journey: 0 coding knowledge → Production Web3 wallet with 38-chain gasless support
 GitHub: @EmoThewall05
 📄 License
 MIT License — Built with ❤️

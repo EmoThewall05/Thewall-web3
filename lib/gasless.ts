@@ -1,5 +1,5 @@
 // Shared gasless source of truth for backend + UI.
-// 24 networks: Solana + 22 Alchemy BSO EVM chains + MegaETH (onchain paymaster).
+// 25 networks: Solana + 23 Alchemy BSO EVM chains + MegaETH (onchain paymaster).
 
 import { EVM_CHAINS, getChain, type EvmGaslessProvider } from '@/lib/evmChains'
 

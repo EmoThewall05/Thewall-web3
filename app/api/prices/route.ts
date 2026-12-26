@@ -31,6 +31,7 @@ const DERIVED_FROM: Record<string, string> = {
   BASE: 'ETH', OP: 'ETH', ZORA: 'ETH', SONEIUM: 'ETH',
   INK: 'ETH', BOBA: 'ETH', UNICHAIN: 'ETH', SHAPE: 'ETH', MEGAETH: 'ETH',
   OPBNB: 'BNB',
+  ELYSIUM: 'HYPERLIQUID', // native gas token is HYPE, same as Hyperliquid
 }
 
 // EDGE — CoinGecko id not confirmed (chain identity uncertain, see lib/evmChains.ts). Left out to avoid showing a wrong price.
