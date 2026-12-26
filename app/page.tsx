@@ -38,7 +38,8 @@ const TOKENS = [
   { symbol:'USDT', name:'Tether',   color:'#26a17b', chain:'Ethereum',   cgId:'tether'      },
   { symbol:'EMC',  name:'EmoCoins', color:'#00e5ff', chain:'TheWall 🦋', cgId:''            },
 ]
-const SWAP_TOKENS = ['ETH','ARB','USDC','USDT','EMC']
+const SWAP_TOKENS = ['ETH','ARB','BNB','USDC','USDT','EMC']
+const BRIDGE_CHAINS = ['ETH','ARB','OP','BASE','BNB','POL']
 const CHAIN_COLORS: Record<string,string> = { earth:'#627eea', soul:'#9945ff', moon:'#836ef9', orbit:'#12aaff', birth:'#f7931a', hood:'#00C805' }
 const SEND_CHAINS = [{id:'SOL',label:'🌟 SOL',color:'#9945ff'},{id:'BTC',label:'₿ BTC',color:'#f7931a'},...EVM_CHAINS.map(c=>({id:c.id,label:`${c.emoji} ${c.id}`,color:c.color}))]
 const CHAIN_DOTS  = [{id:'earth',label:'🌍',c:'#627eea'},{id:'soul',label:'🌟',c:'#9945ff'},{id:'moon',label:'🌙',c:'#836ef9'},{id:'orbit',label:'🪐',c:'#12aaff'},{id:'birth',label:'₿',c:'#f7931a'}]
@@ -215,7 +216,7 @@ export default function TheWall() {
   const [sendSuccess, setSendSuccess] = useState('')
   // FIX 1: Address book state - loads from localStorage correctly
   const [addressBook, setAddressBook] = useState<{name:string;address:string}[]>([])
-  const [swap, setSwap] = useState<SwapState>({ fromToken:'ETH', toToken:'SOL', amount:'', estimatedOut:'', loading:false, error:'', success:'', priceImpact:0, route:'', simStatus:'idle', simGas:'', simError:'' })
+  const [swap, setSwap] = useState<SwapState>({ fromToken:'ETH', toToken:'USDC', amount:'', estimatedOut:'', loading:false, error:'', success:'', priceImpact:0, route:'', simStatus:'idle', simGas:'', simError:'' })
   const [bridge, setBridge] = useState<BridgeState>({ fromChain:'ETH', toChain:'ARB', fromToken:'ETH', toToken:'ETH', amount:'', estimatedOut:'', loading:false, error:'', success:'', estimatedTime:'', feesUsd:'', bridge:'', route:'' })
   const [tradeTab, setTradeTab] = useState<'swap'|'bridge'>('swap')
   const [chainStatus, setChainStatus] = useState<Record<string,'online'|'offline'|'checking'>>({ earth:'checking', soul:'checking', moon:'checking', orbit:'checking', birth:'checking' })
@@ -629,22 +630,14 @@ export default function TheWall() {
   useEffect(()=>{if(bottomTab==='settings'&&settingsTab==='assets'&&user?.address&&!nfts.length)fetchNfts(user.address)},[bottomTab,settingsTab,user,nfts.length,fetchNfts])
   useEffect(()=>{if(!dappOpen)return;const isBlocked=IFRAME_BLOCKED.some(d=>dappUrl.includes(d));if(isBlocked){setIframeError(true);setDappLoaded(false);return}setIframeError(false);setDappLoaded(false);const timer=setTimeout(()=>{setDappLoaded(loaded=>{if(!loaded)setIframeError(true);return loaded})},2500);return ()=>clearTimeout(timer)},[dappOpen,dappUrl])
 
-  const estimateSwap = useCallback((amount:string,from:string,to:string)=>{
-    if(!amount||parseFloat(amount)<=0)return
-    const fp=prices[from]?.price||0,tp=prices[to]?.price||0
-    if(!fp||!tp)return
-    setSwap(p=>({...p,estimatedOut:((parseFloat(amount)*fp)/tp).toFixed(6),priceImpact:Math.random()*0.5+0.1,route:`${from} → UniSwap V3 → ${to}`}))
-  },[prices])
-  useEffect(()=>{if(swap.amount)estimateSwap(swap.amount,swap.fromToken,swap.toToken)},[swap.amount,swap.fromToken,swap.toToken,estimateSwap])
-
   const handleSwap = async()=>{
     if(!swap.amount)return
-    setSwap(p=>({...p,loading:true,error:'',success:'',simStatus:'idle',simError:''}))
+    setSwap(p=>({...p,loading:true,error:'',success:'',estimatedOut:'',route:'',simStatus:'idle',simError:''}))
     try {
-      const qRes = await fetch('/api/swap', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ action:'quote', fromToken:swap.fromToken, toToken:swap.toToken, amount:swap.amount }) })
+      const qRes = await fetch('/api/swap', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ action:'quote', fromToken:swap.fromToken, toToken:swap.toToken, amount:swap.amount, fromAddress:user?.address||undefined }) })
       const qData = await qRes.json()
-      if(!qData.success) throw new Error(qData.error||'Quote failed')
       const q = qData.quote
+      if(!qRes.ok || !qData.success || qData.fallback || !q?.toAmount || parseFloat(q.toAmount)<=0) throw new Error(qData.error||'Quote failed')
       setSwap(p=>({...p, loading:false, estimatedOut:q.toAmount, priceImpact:q.priceImpact, route:q.route, success:`OK ${swap.amount} ${swap.fromToken} to ${q.toAmount} ${swap.toToken}`}))
       if(!user?.address){ setSwap(p=>({...p,simStatus:'nowallet'})); return }
       setSwap(p=>({...p,simStatus:'simulating'}))
@@ -654,16 +647,16 @@ export default function TheWall() {
         if(sData.simOk) setSwap(p=>({...p,simStatus:'ok',simGas:sData.gas||'',simError:''}))
         else setSwap(p=>({...p,simStatus:'fail',simError:sData.simError||sData.error||'Simulation failed'}))
       } catch(e:any) { setSwap(p=>({...p,simStatus:'fail',simError:e.message||'Simulation failed'})) }
-    } catch(e:any) { setSwap(p=>({...p,loading:false,error:e.message||'Swap failed'})) }
+    } catch(e:any) { setSwap(p=>({...p,loading:false,estimatedOut:'',route:'',success:'',error:e.message||'Swap failed'})) }
   }
 
   const handleBridgeQuote = async()=>{
     if(!bridge.amount)return
     setBridge(p=>({...p,loading:true,error:'',success:''}))
     try {
-      const res = await fetch('/api/bridge', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ action:'quote', fromChain:bridge.fromChain, toChain:bridge.toChain, fromToken:bridge.fromToken, toToken:bridge.toToken, amount:bridge.amount }) })
+      const res = await fetch('/api/bridge', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ action:'quote', fromChain:bridge.fromChain, toChain:bridge.toChain, fromToken:bridge.fromToken, toToken:bridge.toToken, amount:bridge.amount, fromAddress:user?.address||undefined }) })
       const data = await res.json()
-      if(!data.success) throw new Error(data.error||'Bridge quote failed')
+      if(!res.ok || !data.success) throw new Error(data.error||'Bridge quote failed')
       const q = data.quote
       setBridge(p=>({...p, loading:false, estimatedOut:q.toAmount, estimatedTime:q.estimatedTime, feesUsd:q.feesUsd, bridge:q.bridge, route:q.route, success:`OK ${q.toAmount} ${bridge.toToken} via ${q.bridge} | ${q.estimatedTime} | $${q.feesUsd}`}))
     } catch(e:any) { setBridge(p=>({...p,loading:false,error:e.message||'Bridge failed'})) }
@@ -986,8 +979,8 @@ const ChainIcon = ({ id }: { id: string }) => {
             <div style={s.card}>
               <div style={s.label}>FROM</div>
               <div style={{display:'flex',gap:8,marginBottom:8}}>
-                <select value={bridge.fromChain} onChange={e=>setBridge(p=>({...p,fromChain:e.target.value,estimatedOut:'',success:''}))} style={{flex:1,padding:'10px',background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:8,color:'var(--text)',...s.mono,fontSize:'0.82rem'}}>
-                  {['ETH','ARB','BNB','POL'].map(ch=><option key={ch}>{ch}</option>)}
+                <select value={bridge.fromChain} onChange={e=>setBridge(p=>({...p,fromChain:e.target.value,toChain:e.target.value===p.toChain?(BRIDGE_CHAINS.find(ch=>ch!==e.target.value)||p.toChain):p.toChain,estimatedOut:'',success:''}))} style={{flex:1,padding:'10px',background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:8,color:'var(--text)',...s.mono,fontSize:'0.82rem'}}>
+                  {BRIDGE_CHAINS.map(ch=><option key={ch}>{ch}</option>)}
                 </select>
                 <select value={bridge.fromToken} onChange={e=>setBridge(p=>({...p,fromToken:e.target.value,estimatedOut:'',success:''}))} style={{flex:1,padding:'10px',background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:8,color:'var(--text)',...s.mono,fontSize:'0.82rem'}}>
                   {['ETH','USDC','USDT'].map(tk=><option key={tk}>{tk}</option>)}
@@ -1000,7 +993,7 @@ const ChainIcon = ({ id }: { id: string }) => {
               <div style={s.label}>TO</div>
               <div style={{display:'flex',gap:8,marginBottom:8}}>
                 <select value={bridge.toChain} onChange={e=>setBridge(p=>({...p,toChain:e.target.value,estimatedOut:'',success:''}))} style={{flex:1,padding:'10px',background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:8,color:'var(--text)',...s.mono,fontSize:'0.82rem'}}>
-                  {['ETH','ARB','BNB','POL'].filter(ch=>ch!==bridge.fromChain).map(ch=><option key={ch}>{ch}</option>)}
+                  {BRIDGE_CHAINS.filter(ch=>ch!==bridge.fromChain).map(ch=><option key={ch}>{ch}</option>)}
                 </select>
                 <select value={bridge.toToken} onChange={e=>setBridge(p=>({...p,toToken:e.target.value,estimatedOut:'',success:''}))} style={{flex:1,padding:'10px',background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:8,color:'var(--text)',...s.mono,fontSize:'0.82rem'}}>
                   {['ETH','USDC','USDT'].map(tk=><option key={tk}>{tk}</option>)}
@@ -1019,9 +1012,9 @@ const ChainIcon = ({ id }: { id: string }) => {
             <div style={{textAlign:'center',fontSize:'0.62rem',...s.muted,marginTop:10}}>Powered by LI.FI · TheWall 🦋</div>
           </div>}
           {tradeTab==='swap'&&<div>
-          <div style={s.card}><div style={s.label}>FROM</div><div style={{display:'flex',gap:8,alignItems:'center'}}><select value={swap.fromToken} onChange={e=>setSwap(p=>({...p,fromToken:e.target.value,toToken:e.target.value===p.toToken?SWAP_TOKENS.filter(t=>t!==e.target.value)[0]:p.toToken,estimatedOut:''}))} style={{flex:1,padding:'10px',background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:8,color:'var(--text)',...s.mono,fontSize:'0.82rem',cursor:'pointer'}}>{SWAP_TOKENS.map(t=><option key={t} value={t}>{t}</option>)}</select><input type="number" placeholder="0.00" value={swap.amount} onChange={e=>setSwap(p=>({...p,amount:e.target.value}))} style={{flex:1.5,padding:'10px',background:'var(--bg3)',border:'1px solid var(--border-bright)',borderRadius:8,color:'var(--text)',...s.mono,fontSize:'1rem'}}/></div>{swap.amount&&prices[swap.fromToken]&&<div style={{fontSize:'0.68rem',...s.muted,marginTop:6}}>≈ ${(parseFloat(swap.amount)*(prices[swap.fromToken]?.price||0)).toFixed(2)}</div>}</div>
-          <div style={{textAlign:'center',margin:'4px 0'}}><button onClick={()=>setSwap(p=>({...p,fromToken:p.toToken,toToken:p.fromToken,estimatedOut:'',amount:''}))} style={{background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:'50%',width:36,height:36,...s.cyan,fontSize:'1rem',cursor:'pointer'}}>⇅</button></div>
-          <div style={{...s.card,marginBottom:16}}><div style={s.label}>TO</div><div style={{display:'flex',gap:8,alignItems:'center'}}><select value={swap.toToken} onChange={e=>setSwap(p=>({...p,toToken:e.target.value,estimatedOut:''}))} style={{flex:1,padding:'10px',background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:8,color:'var(--text)',...s.mono,fontSize:'0.82rem',cursor:'pointer'}}>{SWAP_TOKENS.filter(t=>t!==swap.fromToken).map(t=><option key={t} value={t}>{t}</option>)}</select><div style={{flex:1.5,padding:'10px',background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:8,color:swap.estimatedOut?'#00ff88':'var(--text-muted)',...s.mono,fontSize:'1rem',minHeight:42}}>{swap.estimatedOut||'0.00'}</div></div></div>
+          <div style={s.card}><div style={s.label}>FROM</div><div style={{display:'flex',gap:8,alignItems:'center'}}><select value={swap.fromToken} onChange={e=>setSwap(p=>({...p,fromToken:e.target.value,toToken:e.target.value===p.toToken?SWAP_TOKENS.filter(t=>t!==e.target.value)[0]:p.toToken,estimatedOut:'',route:'',error:'',success:''}))} style={{flex:1,padding:'10px',background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:8,color:'var(--text)',...s.mono,fontSize:'0.82rem',cursor:'pointer'}}>{SWAP_TOKENS.map(t=><option key={t} value={t}>{t}</option>)}</select><input type="number" placeholder="0.00" value={swap.amount} onChange={e=>setSwap(p=>({...p,amount:e.target.value,estimatedOut:'',route:'',error:'',success:''}))} style={{flex:1.5,padding:'10px',background:'var(--bg3)',border:'1px solid var(--border-bright)',borderRadius:8,color:'var(--text)',...s.mono,fontSize:'1rem'}}/></div>{swap.amount&&prices[swap.fromToken]&&<div style={{fontSize:'0.68rem',...s.muted,marginTop:6}}>≈ ${(parseFloat(swap.amount)*(prices[swap.fromToken]?.price||0)).toFixed(2)}</div>}</div>
+          <div style={{textAlign:'center',margin:'4px 0'}}><button onClick={()=>setSwap(p=>({...p,fromToken:p.toToken,toToken:p.fromToken,estimatedOut:'',amount:'',route:'',error:'',success:''}))} style={{background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:'50%',width:36,height:36,...s.cyan,fontSize:'1rem',cursor:'pointer'}}>⇅</button></div>
+          <div style={{...s.card,marginBottom:16}}><div style={s.label}>TO</div><div style={{display:'flex',gap:8,alignItems:'center'}}><select value={swap.toToken} onChange={e=>setSwap(p=>({...p,toToken:e.target.value,estimatedOut:'',route:'',error:'',success:''}))} style={{flex:1,padding:'10px',background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:8,color:'var(--text)',...s.mono,fontSize:'0.82rem',cursor:'pointer'}}>{SWAP_TOKENS.filter(t=>t!==swap.fromToken).map(t=><option key={t} value={t}>{t}</option>)}</select><div style={{flex:1.5,padding:'10px',background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:8,color:swap.estimatedOut?'#00ff88':'var(--text-muted)',...s.mono,fontSize:'1rem',minHeight:42}}>{swap.estimatedOut||'0.00'}</div></div></div>
           {swap.estimatedOut&&<div style={{...s.card,marginBottom:12,fontSize:'0.7rem',...s.mono}}><div style={{display:'flex',justifyContent:'space-between',marginBottom:6}}><span style={s.muted}>Route</span><span style={s.cyan}>{swap.route}</span></div><div style={{display:'flex',justifyContent:'space-between',marginBottom:6}}><span style={s.muted}>Impact</span><span style={{color:swap.priceImpact<1?'#00ff88':'#ff4466'}}>{swap.priceImpact.toFixed(2)}%</span></div><div style={{display:'flex',justifyContent:'space-between'}}><span style={s.muted}>Gas</span><span style={{color:'#00ff88'}}>FREE ⚡</span></div></div>}
           {swap.error&&<div style={{padding:'10px',background:'rgba(255,68,102,0.08)',border:'1px solid rgba(255,68,102,0.2)',borderRadius:8,color:'#ff4466',fontSize:'0.75rem',marginBottom:12}}>⚠ {swap.error}</div>}
           {swap.success&&<div style={{padding:'10px',background:'rgba(0,255,136,0.05)',border:'1px solid rgba(0,255,136,0.2)',borderRadius:8,color:'#00ff88',fontSize:'0.75rem',marginBottom:12}}>{swap.success}</div>}
