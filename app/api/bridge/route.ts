@@ -1,44 +1,102 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getFeeTier } from '@/lib/feeTier';
+import { FREE_FEE_PCT, getFeeTier } from '@/lib/feeTier';
 import { getUsdValue } from '@/lib/priceFeed';
 
 const LIFI = 'https://li.quest/v1';
-const CHAINS: Record<string, number> = { ETH: 1, ARB: 42161, BNB: 56, POL: 137, BASE: 8453 };
+const CHAINS: Record<string, number> = { ETH: 1, ARB: 42161, OP: 10, BASE: 8453, BNB: 56, POL: 137, MATIC: 137 };
 const NATIVE = '0x0000000000000000000000000000000000000000';
+// LI.FI requires fromAddress even for quotes. Used only for read-only preview quotes.
+const PREVIEW_FROM_ADDRESS = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
+const EVM_ADDRESS = /^0x[a-fA-F0-9]{40}$/;
+
 const TOKENS: Record<string, Record<string, string>> = {
-  USDC: { '1': '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', '42161': '0xaf88d065e77c8cc2239327c5edb3a432268e5831', '137': '0x2791bca1f2de4661558eb8f5cd76bd0c3fa8ea8', '8453': '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913' },
-  USDT: { '1': '0xdac17f958d2ee523a2206206994597c13d831ec7', '42161': '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9', '137': '0xc2132d05d31c914a87c6611c10748aeb04b58e8' },
+  USDC: {
+    '1': '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+    '10': '0x0b2c639c533813f4aa9d7837caf62653d097ff85',
+    '56': '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d',
+    '137': '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359',
+    '8453': '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',
+    '42161': '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
+  },
+  USDT: {
+    '1': '0xdac17f958d2ee523a2206206994597c13d831ec7',
+    '10': '0x94b008aa00579c1307b0ef2c499ad98a8ce58e58',
+    '56': '0x55d398326f99059ff775485246999027b3197955',
+    '137': '0xc2132d05d31c914a87c6611c10748aeb04b58e8f',
+    '8453': '0xfde4c96c8593536e31f229ea8f37b2ada2699bb2',
+    '42161': '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9',
+  },
 };
 
-function getAddr(sym: string, chainId: number): string {
-  if (['USDC', 'USDT'].includes(sym)) return TOKENS[sym]?.[String(chainId)] || NATIVE;
+function isEvmAddress(value: unknown): value is string {
+  return typeof value === 'string' && EVM_ADDRESS.test(value);
+}
+
+function tokenDecimals(sym: string, chainId: number): number {
+  if (sym === 'USDC' || sym === 'USDT') return chainId === 56 ? 18 : 6;
+  return 18;
+}
+
+function getAddr(sym: string, chainId: number): string | null {
+  if (sym === 'USDC' || sym === 'USDT') return TOKENS[sym]?.[String(chainId)] || null;
   return NATIVE;
 }
 
 export async function POST(req: NextRequest) {
   try {
     const { action, fromChain, toChain, fromToken, toToken, amount, fromAddress } = await req.json();
-    if (!fromChain || !toChain || !fromToken || !toToken || !amount) return NextResponse.json({ error: 'Missing params' }, { status: 400 });
+    if (!fromChain || !toChain || !fromToken || !toToken || !amount) {
+      return NextResponse.json({ error: 'Missing params' }, { status: 400 });
+    }
 
     const fromId = CHAINS[fromChain], toId = CHAINS[toChain];
     if (!fromId || !toId) return NextResponse.json({ error: 'Unsupported chain' }, { status: 400 });
+    if (fromId === toId) return NextResponse.json({ error: 'Choose two different chains' }, { status: 400 });
 
-    const dec = ['USDC', 'USDT'].includes(fromToken) ? 6 : 18;
-    const amtWei = BigInt(Math.floor(parseFloat(amount) * 10 ** dec)).toString();
+    const parsedAmount = parseFloat(amount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      return NextResponse.json({ error: 'Invalid amount' }, { status: 400 });
+    }
 
-    const params = new URLSearchParams({ fromChain: String(fromId), toChain: String(toId), fromToken: getAddr(fromToken, fromId), toToken: getAddr(toToken, toId), fromAmount: amtWei });
+    const fromTokenAddr = getAddr(fromToken, fromId);
+    const toTokenAddr = getAddr(toToken, toId);
+    if (!fromTokenAddr || !toTokenAddr) {
+      return NextResponse.json({ error: `Token ${!fromTokenAddr ? fromToken : toToken} is not supported on this chain` }, { status: 400 });
+    }
+
+    const connectedAddress = isEvmAddress(fromAddress) ? fromAddress : null;
+    if (action === 'execute' && !connectedAddress) {
+      return NextResponse.json({ error: 'Connect a wallet to execute this bridge' }, { status: 400 });
+    }
+    const quoteFromAddress = connectedAddress || PREVIEW_FROM_ADDRESS;
+
+    const amtWei = BigInt(Math.floor(parsedAmount * 10 ** tokenDecimals(fromToken, fromId))).toString();
+    const params = new URLSearchParams({
+      fromChain: String(fromId),
+      toChain: String(toId),
+      fromToken: fromTokenAddr,
+      toToken: toTokenAddr,
+      fromAmount: amtWei,
+      fromAddress: quoteFromAddress,
+      toAddress: quoteFromAddress,
+    });
     const res = await fetch(`${LIFI}/quote?${params}`);
-    const data = await res.json();
-    if (data.message && !data.estimate) return NextResponse.json({ error: data.message }, { status: 400 });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || (data.message && !data.estimate) || !data.estimate?.toAmount) {
+      return NextResponse.json({ error: data.message || 'Bridge quote failed' }, { status: 400 });
+    }
 
-    const toDec = ['USDC', 'USDT'].includes(toToken) ? 6 : 18;
-    const toAmount = (Number(data.estimate.toAmount) / 10 ** toDec).toFixed(6);
-    const lifiFees = (data.estimate.feeCosts || []).reduce((s: any, f: any) => s + parseFloat(f.amountUSD || 0), 0);
+    const toAmount = (Number(data.estimate.toAmount) / 10 ** tokenDecimals(toToken, toId)).toFixed(6);
+    const lifiFees = (data.estimate.feeCosts || []).reduce((s: number, f: { amountUSD?: string }) => s + parseFloat(f.amountUSD || '0'), 0);
 
     const stableSymbols = ['USDC', 'USDT'];
-    const usdValue = stableSymbols.includes(fromToken) ? parseFloat(amount) : await getUsdValue(fromToken, amount);
-    const { feePercent, isPremium } = await getFeeTier(fromAddress, usdValue);
-    const platformFeeAmount = parseFloat(amount) * (feePercent / 100);
+    const usdValue = stableSymbols.includes(fromToken) ? parsedAmount : await getUsdValue(fromToken, amount);
+    let feePercent = FREE_FEE_PCT, isPremium = false;
+    try {
+      ({ feePercent, isPremium } = await getFeeTier(connectedAddress, usdValue));
+    } catch {}
+    const platformFeeAmount = parsedAmount * (feePercent / 100);
+    const bridgeTool = data.toolDetails?.name || data.tool || 'LI.FI';
 
     return NextResponse.json({
       success: true,
@@ -46,9 +104,12 @@ export async function POST(req: NextRequest) {
         fromChain, toChain, fromToken, toToken, amount, toAmount,
         estimatedTime: `${Math.ceil((data.estimate.executionDuration || 60) / 60)} min`,
         feesUsd: lifiFees.toFixed(2),
+        bridge: bridgeTool,
         route: `${fromChain}(${fromToken}) → LiFi → ${toChain}(${toToken})`,
+        preview: !connectedAddress,
         platformFee: { amount: platformFeeAmount.toFixed(8), feePercent, isPremium, treasury: '0x36F0C4Ce3ed7DbfeF2037b6275BFB3096B5e699F' },
       },
+      transactionRequest: connectedAddress ? data.transactionRequest : undefined,
     });
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 });
