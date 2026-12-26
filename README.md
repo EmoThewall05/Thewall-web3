@@ -55,7 +55,7 @@ Built entirely on phone using **Termux + Acode**
 |---|---|
 | 🔐 No Seed Phrase | Email + Google Auth, Passkey & Smart Wallet login (Reown AppKit) |
 | 🪐 Smart Wallet | Create a gasless Smart Wallet via Email/Passkey — no browser extension needed |
-| ⚡ Gasless | Zero gas fees via Alchemy Gas Manager across supported chains |
+| ⚡ Gasless | Zero gas fees via Alchemy Gas Manager on 24 networks (Solana + 23 EVM chains) |
 | 🌌 37 Chains | Constellation/orbit-style chain selector — SOL, BTC + 35 EVM chains |
 | 👑 Premium | Subscription tier — lower fees, higher claim limits, priority perks |
 | 👥 Copy Trading | Follow top traders or become a Leader — mirror trades automatically |
@@ -82,7 +82,7 @@ Built entirely on phone using **Termux + Acode**
 
 ## ⛓️ Supported Chains (37)
 
-Gasless-eligible chains use Alchemy's Gas Manager where policy support is enabled per chain.
+Gasless-eligible chains use Alchemy's Gas Manager where policy support is enabled per chain. The shared list lives in `lib/gasless.ts` (Solana + 22 BSO EVM chains + MegaETH onchain paymaster). Unsupported EVM chains stay standard gas-paid sends. If `ALCHEMY_GAS_POLICY_ID` is missing or sponsorship is declined, the send flow falls back to user-paid gas.
 
 **Core**
 
@@ -134,9 +134,11 @@ git clone https://github.com/EmoThewall05/Thewall-web3.git
 cd Thewall-web3
 npm install
 
-# Alchemy (All chains RPC + Gas Manager)
+# Alchemy (All chains RPC + Gas Manager) — server-only, never NEXT_PUBLIC
 ALCHEMY_API_KEY=your_alchemy_api_key
 ALCHEMY_GAS_POLICY_ID=your_gas_policy_id
+# Optional dedicated Solana Gas Manager policy; falls back to ALCHEMY_GAS_POLICY_ID
+ALCHEMY_SOLANA_GAS_POLICY_ID=your_solana_gas_policy_id
 
 # WalletConnect (Reown)
 NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID=your_project_id
@@ -144,7 +146,8 @@ NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID=your_project_id
 # Solana (Alchemy / Helius)
 THEWALL_SOUL_KEY=your_solana_alchemy_key
 HELIUS_API_KEY=your_helius_api_key
-NEXT_PUBLIC_SOLANA_GAS_POLICY_ID=your_solana_gas_policy_id
+# Self-hosted Solana fee-payer relayer (base64 secret key). Used first for SOL gasless sends.
+SOLANA_RELAYER_SECRET_KEY=your_solana_relayer_secret_key_base64
 
 # 1inch (Token Swap)
 ONEINCH_API_KEY=your_1inch_api_key
@@ -304,7 +307,7 @@ GET  /api/ai/alerts
 [ ] Hardware wallet support
 [ ] Ddott.TV deep integration — in-app wallet widget
 [ ] EmoCoins staking
-[ ] Expand gas sponsorship to all supported chains
+[x] Expand gas sponsorship to Alchemy-supported chains (24 networks)
 [ ] Copy Trading performance analytics
 👤 Creator
 Thewin (Emobies05)

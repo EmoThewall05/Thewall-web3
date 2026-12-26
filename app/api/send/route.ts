@@ -5,6 +5,15 @@ import { getFeeTier } from '@/lib/feeTier'
 import { getUsdValue } from '@/lib/priceFeed'
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { getChain } from '@/lib/evmChains'
+import {
+  gaslessPublicStatus,
+  getCallsStatus,
+  prepareSponsoredEvmCalls,
+  requestAlchemySolFeePayer,
+  sendSponsoredPreparedCalls,
+  solanaRelayerConfigured,
+} from '@/lib/alchemyWallet'
+import { isGaslessChain } from '@/lib/gasless'
 
 const EXPLORERS: Record<string, string> = {
   ETH: 'https://etherscan.io/tx/', ARB: 'https://arbiscan.io/tx/', OP: 'https://optimistic.etherscan.io/tx/',
@@ -187,8 +196,13 @@ async function requestSolFeePayer(serializedTxBase64: string): Promise<string> {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
-    const { action, chain, to, amount, from, signedTx, txId, serializedTransaction } = body
+    const { action, chain, to, amount, from, signedTx, txId, serializedTransaction, preparedCalls, callId } = body
     if (!action) return NextResponse.json({ error: 'Action required' }, { status: 400 })
+
+    if (action === 'gasless-status') {
+      const target = chain || 'ETH'
+      return NextResponse.json({ success: true, ...gaslessPublicStatus(target) })
+    }
 
     if (action === 'prepare' && chain === 'SOL') {
       const solanaKey = process.env.THEWALL_SOUL_KEY
@@ -204,16 +218,118 @@ export async function POST(req: NextRequest) {
         success: true, action: 'prepare', chain: 'SOL',
         tx: { from, to, amount, blockhash },
         fee: { lamports: feeLamports, amount: (feeLamports / 1e9).toFixed(8), treasury: 'HkQNve2SA7jwvrRUrAty4EnpYo4VHzPb1pBVq2FdGTQo', feePercent, isPremium, note: 'Send this as a second transaction after the main transfer confirms' },
+        gasless: gaslessPublicStatus('SOL'),
       })
     }
 
-    // Sponsor: sets feePayer + adds Gas Manager's fee-payer signature to an unsigned Solana tx.
+    // Sponsor: keep the self-hosted fee-payer relayer, then try Alchemy Gas Manager,
+    // then tell the client to fall back to user-paid SOL fees.
     if (action === 'sponsor' && chain === 'SOL') {
-      if (!serializedTransaction) throw new Error('serializedTransaction required')
+      if (!serializedTransaction) {
+        return NextResponse.json({ success: false, fallback: true, error: 'serializedTransaction required' })
+      }
       const clientIp = (req.headers.get('x-forwarded-for') || 'unknown').split(',')[0].trim()
       if (sponsorRateLimited(clientIp)) return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
-      const sponsoredTx = await requestSolFeePayer(serializedTransaction)
-      return NextResponse.json({ success: true, serializedTransaction: sponsoredTx })
+
+      if (solanaRelayerConfigured()) {
+        try {
+          const sponsoredTx = await requestSolFeePayer(serializedTransaction)
+          return NextResponse.json({
+            success: true,
+            serializedTransaction: sponsoredTx,
+            gasless: true,
+            provider: 'solana-relayer',
+          })
+        } catch {
+          // Relayer missing funds, rejected the tx, or RPC failed — try Alchemy next.
+        }
+      }
+
+      const alchemySponsored = await requestAlchemySolFeePayer(serializedTransaction)
+      if (alchemySponsored.ok) {
+        return NextResponse.json({
+          success: true,
+          serializedTransaction: alchemySponsored.serializedTransaction,
+          gasless: true,
+          provider: 'alchemy-solana',
+        })
+      }
+
+      return NextResponse.json({
+        success: false,
+        fallback: true,
+        gasless: false,
+        error: alchemySponsored.reason || 'Solana sponsorship unavailable',
+      })
+    }
+
+    if (action === 'prepare-gasless' && chain !== 'SOL') {
+      if (!from || !to || amount === undefined || amount === null || amount === '') {
+        return NextResponse.json({ success: false, fallback: true, error: 'from, to, and amount required' })
+      }
+      if (!/^0x[a-fA-F0-9]{40}$/.test(from) || !/^0x[a-fA-F0-9]{40}$/.test(to)) {
+        return NextResponse.json({ success: false, fallback: true, error: 'Invalid EVM address' })
+      }
+      if (!isGaslessChain(chain)) {
+        return NextResponse.json({
+          success: false,
+          gasless: false,
+          error: 'Chain is not eligible for gas sponsorship',
+          ...gaslessPublicStatus(chain),
+        })
+      }
+      const prepared = await prepareSponsoredEvmCalls({ chain, from, to, amount: String(amount) })
+      if (!prepared.ok) {
+        return NextResponse.json({
+          success: false,
+          gasless: false,
+          error: prepared.reason,
+          ...gaslessPublicStatus(chain),
+          fallback: true,
+        })
+      }
+      return NextResponse.json({
+        success: true,
+        gasless: true,
+        preparedCalls: prepared.prepared,
+        ...gaslessPublicStatus(chain),
+        provider: prepared.provider,
+      })
+    }
+
+    if (action === 'send-gasless' && chain !== 'SOL') {
+      if (!preparedCalls) {
+        return NextResponse.json({ success: false, fallback: true, error: 'preparedCalls required' })
+      }
+      if (!isGaslessChain(chain)) {
+        return NextResponse.json({ success: false, fallback: true, error: 'Chain is not eligible for gas sponsorship' })
+      }
+      const sent = await sendSponsoredPreparedCalls(preparedCalls)
+      if (!sent.ok) {
+        return NextResponse.json({
+          success: false,
+          fallback: true,
+          gasless: false,
+          error: sent.reason,
+        })
+      }
+      const status = await getCallsStatus(sent.result.id)
+      const txHash = status?.receipts?.[0]?.transactionHash || status?.details?.data?.hash || sent.result?.details?.data?.hash || null
+      return NextResponse.json({
+        success: true,
+        gasless: true,
+        chain,
+        callId: sent.result.id,
+        txHash,
+        explorerUrl: txHash ? explorerFor(chain, txHash) : null,
+      })
+    }
+
+    if (action === 'gasless-call-status') {
+      if (!callId) return NextResponse.json({ error: 'callId required' }, { status: 400 })
+      const status = await getCallsStatus(callId)
+      const txHash = status?.receipts?.[0]?.transactionHash || status?.details?.data?.hash || null
+      return NextResponse.json({ success: true, status, txHash, explorerUrl: txHash && chain ? explorerFor(chain, txHash) : null })
     }
 
     // Generic EVM prepare — works for ETH, ARB, OP, BASE, MATIC, and every chain in evmChains.ts
@@ -239,7 +355,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         success: true, action: 'prepare', chain,
         tx: { from, to, value: '0x' + BigInt(Math.floor(parseFloat(amount) * 1e18)).toString(16), nonce: nonceData.result, gasPrice: gasPriceData.result, gasLimit: gasLimitData.result },
-        fee: { amount: feeAmount.toFixed(8), feeWei, treasury: '0x36F0C4Ce3ed7DbfeF2037b6275BFB3096B5e699F', feePercent, isPremium, note: 'Send this as a second transaction after the main transfer confirms' }
+        fee: { amount: feeAmount.toFixed(8), feeWei, treasury: '0x36F0C4Ce3ed7DbfeF2037b6275BFB3096B5e699F', feePercent, isPremium, note: 'Send this as a second transaction after the main transfer confirms' },
+        gasless: gaslessPublicStatus(chain),
       })
     }
 
