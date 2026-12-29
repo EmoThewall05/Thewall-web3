@@ -44,8 +44,8 @@ Built on phone with **Termux + Acode**
 - **Unified send API.** `POST /api/send` prepares, sponsors, simulates, and broadcasts transfers for Solana, Bitcoin, and every configured EVM chain.
 - **Transaction simulation.** `POST /api/send` can simulate an EVM transfer. `POST /api/swap` with `action: "simulate"` asks 1inch for gas and route data before the user proceeds.
 - **Withdraw approvals.** `/withdraw`, `/withdraw-eth`, and `/approve` create and poll records through `/api/auth/approve`. TOTP uses `/api/auth/totp`.
-- **Token swap.** `POST /api/swap` quotes and simulates through the 1inch aggregator on Ethereum, Arbitrum, BNB Chain, and Base. Standard fee is **1.0%**; Premium fee is **0.3%**.
-- **Cross-chain bridge.** `POST /api/bridge` quotes through LI.FI for ETH, ARB, OP, BASE, BNB, and POL/MATIC, including estimated time, USD fees, and route. A connected wallet also receives the LI.FI `transactionRequest`.
+- **Token swap.** `POST /api/swap` quotes through 1inch when `ONEINCH_API_KEY` is set, and otherwise through LI.FI, on Ethereum, Arbitrum, BNB Chain, and Base. It returns an unsigned transaction for the connected wallet to sign. ERC-20 swaps request an exact-amount approval. The existing 1inch fee stays **1.0%** standard and **0.3%** Premium.
+- **Cross-chain bridge.** `POST /api/bridge` quotes through LI.FI for ETH, ARB, OP, BASE, BNB, and POL/MATIC, including estimated time, USD fees, and route. A connected wallet receives the unsigned LI.FI `transactionRequest` and signs it. `action: "status"` polls LI.FI for the bridge result.
 - **DApp shortcuts.** The dashboard links Uniswap, OpenSea, Aave, 1inch, Compound, and Raydium.
 
 ### Gasless sends

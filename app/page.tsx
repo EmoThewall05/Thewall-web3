@@ -3,6 +3,8 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { EVM_CHAINS, getChain } from '@/lib/evmChains'
 import { isGaslessChain } from '@/lib/gasless'
 import { getEvmEip1193Provider, isUserRejected, signPreparedCalls } from '@/lib/clientGaslessSend'
+import { ensureExactApproval, explorerTxUrl, getTradeProvider, sendTradeTransaction } from '@/lib/clientTrade'
+import TradeConfirm, { type TradeQuoteView } from '@/components/TradeConfirm'
 import styles from './page.module.css'
 import SmartWalletConnect from '@/components/SmartWalletConnect'
 import TotpEnrollCard from '@/components/TotpEnrollCard'
@@ -211,6 +213,11 @@ export default function TheWall() {
   const [swap, setSwap] = useState<SwapState>({ fromToken:'ETH', toToken:'USDC', amount:'', estimatedOut:'', loading:false, error:'', success:'', priceImpact:0, route:'', simStatus:'idle', simGas:'', simError:'' })
   const [bridge, setBridge] = useState<BridgeState>({ fromChain:'ETH', toChain:'ARB', fromToken:'ETH', toToken:'ETH', amount:'', estimatedOut:'', loading:false, error:'', success:'', estimatedTime:'', feesUsd:'', bridge:'', route:'' })
   const [tradeTab, setTradeTab] = useState<'swap'|'bridge'>('swap')
+  const [tradeSlippage, setTradeSlippage] = useState(0.5)
+  const [tradeConfirm, setTradeConfirm] = useState<null | { kind:'swap'|'bridge'; view: TradeQuoteView; quote: any; tx: any }>(null)
+  const [tradeBusy, setTradeBusy] = useState(false)
+  const [tradeConfirmError, setTradeConfirmError] = useState('')
+  const [tradeResult, setTradeResult] = useState<null | { hash: string; url: string; bridgeStatus?: string }>(null)
   const [chainStatus, setChainStatus] = useState<Record<string,'online'|'offline'|'checking'>>({ earth:'checking', soul:'checking', moon:'checking', orbit:'checking', birth:'checking' })
   const [chartToken, setChartToken]   = useState('ETH')
   const [chartDays, setChartDays]     = useState('7')
@@ -687,36 +694,146 @@ export default function TheWall() {
   useEffect(()=>{if(bottomTab==='settings'&&settingsTab==='assets'&&user?.address&&!nfts.length)fetchNfts(user.address)},[bottomTab,settingsTab,user,nfts.length,fetchNfts])
   useEffect(()=>{if(!dappOpen)return;const isBlocked=IFRAME_BLOCKED.some(d=>dappUrl.includes(d));if(isBlocked){setIframeError(true);setDappLoaded(false);return}setIframeError(false);setDappLoaded(false);const timer=setTimeout(()=>{setDappLoaded(loaded=>{if(!loaded)setIframeError(true);return loaded})},2500);return ()=>clearTimeout(timer)},[dappOpen,dappUrl])
 
+  const swapBlockReason = () => {
+    if (swap.fromToken === 'EMC' || swap.toToken === 'EMC') return 'EMC is not supported by the swap provider.'
+    const natives: Record<string,string> = { ETH:'ETH', ARB:'ARB', BNB:'BNB' }
+    if (natives[swap.fromToken] && natives[swap.toToken] && natives[swap.fromToken] !== natives[swap.toToken]) {
+      return `Cross-chain swaps are not supported. Use Bridge to move ${swap.fromToken} to ${swap.toToken}.`
+    }
+    return ''
+  }
+  const bridgeBlockReason = () => ''
+
+  const fetchSwapQuote = async (slippage = tradeSlippage) => {
+    const qRes = await fetch('/api/swap', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ action: user?.address ? 'execute' : 'quote', fromToken:swap.fromToken, toToken:swap.toToken, amount:swap.amount, fromAddress:user?.address||undefined, slippage }) })
+    const qData = await qRes.json()
+    if(!qRes.ok || !qData.success || !qData.quote?.toAmount) throw new Error(qData.error||'Quote failed')
+    return qData
+  }
+  const fetchBridgeQuote = async (slippage = tradeSlippage) => {
+    const res = await fetch('/api/bridge', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ action: user?.address ? 'execute' : 'quote', fromChain:bridge.fromChain, toChain:bridge.toChain, fromToken:bridge.fromToken, toToken:bridge.toToken, amount:bridge.amount, fromAddress:user?.address||undefined, slippage }) })
+    const data = await res.json()
+    if(!res.ok || !data.success || !data.quote?.toAmount) throw new Error(data.error||'Bridge quote failed')
+    return data
+  }
+
   const handleSwap = async()=>{
     if(!swap.amount)return
+    const blocked = swapBlockReason()
+    if (blocked) { setSwap(p=>({...p,error:blocked})); return }
     setSwap(p=>({...p,loading:true,error:'',success:'',estimatedOut:'',route:'',simStatus:'idle',simError:''}))
+    setTradeResult(null)
     try {
-      const qRes = await fetch('/api/swap', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ action:'quote', fromToken:swap.fromToken, toToken:swap.toToken, amount:swap.amount, fromAddress:user?.address||undefined }) })
-      const qData = await qRes.json()
+      const qData = await fetchSwapQuote()
       const q = qData.quote
-      if(!qRes.ok || !qData.success || qData.fallback || !q?.toAmount || parseFloat(q.toAmount)<=0) throw new Error(qData.error||'Quote failed')
-      setSwap(p=>({...p, loading:false, estimatedOut:q.toAmount, priceImpact:q.priceImpact, route:q.route, success:`OK ${swap.amount} ${swap.fromToken} to ${q.toAmount} ${swap.toToken}`}))
-      if(!user?.address){ setSwap(p=>({...p,simStatus:'nowallet'})); return }
-      setSwap(p=>({...p,simStatus:'simulating'}))
-      try {
-        const sRes = await fetch('/api/swap', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ action:'simulate', fromToken:swap.fromToken, toToken:swap.toToken, amount:swap.amount, fromAddress:user.address }) })
-        const sData = await sRes.json()
-        if(sData.simOk) setSwap(p=>({...p,simStatus:'ok',simGas:sData.gas||'',simError:''}))
-        else setSwap(p=>({...p,simStatus:'fail',simError:sData.simError||sData.error||'Simulation failed'}))
-      } catch(e:any) { setSwap(p=>({...p,simStatus:'fail',simError:e.message||'Simulation failed'})) }
+      setSwap(p=>({...p, loading:false, estimatedOut:q.toAmount, priceImpact:q.priceImpact, route:q.route, success:`${swap.amount} ${swap.fromToken} → ${q.toAmount} ${swap.toToken}`}))
+      if(!user?.address || !qData.transactionRequest){ setSwap(p=>({...p,simStatus:'nowallet'})); return }
+      setTradeConfirm({
+        kind:'swap',
+        quote:q,
+        tx:qData.transactionRequest,
+        view:{ kind:'swap', fromLabel:swap.fromToken, toLabel:swap.toToken, fromAmount:String(swap.amount), toAmount:q.toAmount, toAmountMin:q.toAmountMin, slippage:q.slippage, fees:`Platform ${q.feePercent}%`, route:q.route, network:q.network, quotedAt:q.quotedAt },
+      })
+      setTradeConfirmError('')
     } catch(e:any) { setSwap(p=>({...p,loading:false,estimatedOut:'',route:'',success:'',error:e.message||'Swap failed'})) }
   }
 
   const handleBridgeQuote = async()=>{
     if(!bridge.amount)return
+    const blocked = bridgeBlockReason()
+    if (blocked) { setBridge(p=>({...p,error:blocked})); return }
     setBridge(p=>({...p,loading:true,error:'',success:''}))
+    setTradeResult(null)
     try {
-      const res = await fetch('/api/bridge', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ action:'quote', fromChain:bridge.fromChain, toChain:bridge.toChain, fromToken:bridge.fromToken, toToken:bridge.toToken, amount:bridge.amount, fromAddress:user?.address||undefined }) })
-      const data = await res.json()
-      if(!res.ok || !data.success) throw new Error(data.error||'Bridge quote failed')
+      const data = await fetchBridgeQuote()
       const q = data.quote
-      setBridge(p=>({...p, loading:false, estimatedOut:q.toAmount, estimatedTime:q.estimatedTime, feesUsd:q.feesUsd, bridge:q.bridge, route:q.route, success:`OK ${q.toAmount} ${bridge.toToken} via ${q.bridge} | ${q.estimatedTime} | $${q.feesUsd}`}))
+      setBridge(p=>({...p, loading:false, estimatedOut:q.toAmount, estimatedTime:q.estimatedTime, feesUsd:q.feesUsd, bridge:q.bridge, route:q.route, success:`${q.toAmount} ${bridge.toToken} via ${q.bridge}`}))
+      if(!user?.address || !data.transactionRequest){ setBridge(p=>({...p,error:'Connect a wallet to bridge'})); return }
+      setTradeConfirm({
+        kind:'bridge',
+        quote:q,
+        tx:data.transactionRequest,
+        view:{ kind:'bridge', fromLabel:`${bridge.fromToken} on ${bridge.fromChain}`, toLabel:`${bridge.toToken} on ${bridge.toChain}`, fromAmount:String(bridge.amount), toAmount:q.toAmount, toAmountMin:q.toAmountMin, slippage:q.slippage, fees:`$${q.feesUsd} route · platform ${q.platformFee?.feePercent ?? 1}%`, route:q.route, network:q.network, quotedAt:q.quotedAt },
+      })
+      setTradeConfirmError('')
     } catch(e:any) { setBridge(p=>({...p,loading:false,error:e.message||'Bridge failed'})) }
+  }
+
+  const refreshTradeConfirm = async (slippage: number) => {
+    setTradeSlippage(slippage)
+    if (!tradeConfirm) return
+    setTradeBusy(true)
+    setTradeConfirmError('')
+    try {
+      const data = tradeConfirm.kind === 'swap' ? await fetchSwapQuote(slippage) : await fetchBridgeQuote(slippage)
+      const q = data.quote
+      setTradeConfirm({
+        ...tradeConfirm,
+        quote: q,
+        tx: data.transactionRequest,
+        view: {
+          ...tradeConfirm.view,
+          toAmount: q.toAmount,
+          toAmountMin: q.toAmountMin,
+          slippage: q.slippage,
+          fees: tradeConfirm.kind === 'swap' ? `Platform ${q.feePercent}%` : `$${q.feesUsd} route · platform ${q.platformFee?.feePercent ?? 1}%`,
+          route: q.route,
+          network: q.network,
+          quotedAt: q.quotedAt,
+        },
+      })
+    } catch (e:any) {
+      setTradeConfirmError(e.message || 'Could not refresh quote')
+    } finally {
+      setTradeBusy(false)
+    }
+  }
+
+  const executeTrade = async () => {
+    if (!tradeConfirm || !user?.address) return
+    setTradeBusy(true)
+    setTradeConfirmError('')
+    try {
+      let current = tradeConfirm
+      if (Date.now() - current.quote.quotedAt > 30_000 || !current.tx) {
+        const data = current.kind === 'swap' ? await fetchSwapQuote(current.view.slippage) : await fetchBridgeQuote(current.view.slippage)
+        current = { ...current, quote: data.quote, tx: data.transactionRequest }
+        setTradeConfirm({
+          ...current,
+          view: { ...current.view, toAmount: data.quote.toAmount, toAmountMin: data.quote.toAmountMin, quotedAt: data.quote.quotedAt },
+        })
+      }
+      if (!current.tx?.to || !current.tx?.data) throw new Error('Quote did not return a transaction')
+      const privyWallet = ethWallets.find((w: any) => w.walletClientType === 'privy') || ethWallets[0] || null
+      const provider = await getTradeProvider({ address: user.address, walletType: user.type, privyWallet, chainId: current.quote.chainId })
+      if (!current.quote.native && current.quote.approvalAddress && current.quote.tokenAddress) {
+        await ensureExactApproval({
+          provider,
+          token: current.quote.tokenAddress,
+          owner: user.address,
+          spender: current.quote.approvalAddress,
+          amount: current.quote.fromAmountWei,
+        })
+      }
+      const hash = await sendTradeTransaction(provider, { ...current.tx, from: user.address })
+      const url = explorerTxUrl(current.quote.chainId, hash)
+      setTradeResult({ hash, url })
+      setTradeConfirm(null)
+      if (current.kind === 'bridge') {
+        for (let i = 0; i < 12; i++) {
+          await new Promise((r) => setTimeout(r, 5000))
+          const statusRes = await fetch('/api/bridge', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ action:'status', txHash: hash, fromChain: bridge.fromChain, toChain: bridge.toChain }) })
+          const statusData = await statusRes.json().catch(() => ({}))
+          const label = statusData.status ? `${statusData.status}${statusData.message ? ` · ${statusData.message}` : ''}` : 'Checking bridge status'
+          setTradeResult({ hash, url, bridgeStatus: label })
+          if (statusData.status === 'DONE' || statusData.status === 'FAILED') break
+        }
+      }
+    } catch (e:any) {
+      setTradeConfirmError(isUserRejected(e) ? 'Transaction cancelled' : (e.message || 'Transaction failed'))
+    } finally {
+      setTradeBusy(false)
+    }
   }
 
   const searchWallet = async(addr:string)=>{
@@ -1154,9 +1271,15 @@ const ChainIcon = ({ id }: { id: string }) => {
               <div style={{display:'flex',justifyContent:'space-between',marginBottom:6}}><span style={s.muted}>Time</span><span style={{color:'#ffd700'}}>{bridge.estimatedTime}</span></div>
               <div style={{display:'flex',justifyContent:'space-between'}}><span style={s.muted}>Fees</span><span style={{color:'#00ff88'}}>${bridge.feesUsd}</span></div>
             </div>}
+            <div style={{marginBottom:12}}>
+              <div style={{fontSize:'0.68rem',...s.muted,marginBottom:6}}>Slippage % (default 0.5, max 3)</div>
+              <input type="number" min={0.1} max={3} step={0.1} value={tradeSlippage} onChange={e=>setTradeSlippage(Math.min(3, Math.max(0.1, Number(e.target.value)||0.5)))} style={{width:'100%',padding:'10px',background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:8,color:'var(--text)',...s.mono}}/>
+            </div>
+            {bridgeBlockReason()&&<div style={{padding:'10px',background:'rgba(255,68,102,0.08)',border:'1px solid rgba(255,68,102,0.2)',borderRadius:8,color:'#ff4466',fontSize:'0.75rem',marginBottom:12}}>{bridgeBlockReason()}</div>}
             {bridge.error&&<div style={{padding:'10px',background:'rgba(255,68,102,0.08)',border:'1px solid rgba(255,68,102,0.2)',borderRadius:8,color:'#ff4466',fontSize:'0.75rem',marginBottom:12}}>{bridge.error}</div>}
             {bridge.success&&<div style={{padding:'10px',background:'rgba(0,255,136,0.05)',border:'1px solid rgba(0,255,136,0.2)',borderRadius:8,color:'#00ff88',fontSize:'0.72rem',marginBottom:12,wordBreak:'break-word'}}>{bridge.success}</div>}
-            <button onClick={handleBridgeQuote} disabled={bridge.loading||!bridge.amount} style={{width:'100%',padding:'14px',background:bridge.loading||!bridge.amount?'var(--bg3)':'linear-gradient(135deg,#f7931a,#9945ff)',border:'none',borderRadius:10,color:'#fff',...s.mono,fontSize:'0.9rem',fontWeight:700,cursor:bridge.loading||!bridge.amount?'not-allowed':'pointer'}}>{bridge.loading?'Finding Route...':'🌉 Get Bridge Quote'}</button>
+            {tradeResult&&tradeTab==='bridge'&&<div style={{padding:'10px',background:'rgba(0,255,136,0.05)',border:'1px solid rgba(0,255,136,0.2)',borderRadius:8,color:'#00ff88',fontSize:'0.72rem',marginBottom:12,wordBreak:'break-word'}}>Tx <a href={tradeResult.url} target="_blank" rel="noreferrer" style={{color:'#00ff88'}}>{tradeResult.hash}</a>{tradeResult.bridgeStatus?` · ${tradeResult.bridgeStatus}`:''}</div>}
+            <button onClick={handleBridgeQuote} disabled={bridge.loading||!bridge.amount||!!bridgeBlockReason()} style={{width:'100%',padding:'14px',background:bridge.loading||!bridge.amount||bridgeBlockReason()?'var(--bg3)':'linear-gradient(135deg,#f7931a,#9945ff)',border:'none',borderRadius:10,color:'#fff',...s.mono,fontSize:'0.9rem',fontWeight:700,cursor:bridge.loading||!bridge.amount||bridgeBlockReason()?'not-allowed':'pointer'}}>{bridge.loading?'Finding Route...':bridgeBlockReason()||'🌉 Review Bridge'}</button>
             <div style={{textAlign:'center',fontSize:'0.62rem',...s.muted,marginTop:10}}>Powered by LI.FI · TheWall 🦋</div>
           </div>}
           {tradeTab==='swap'&&<div>
@@ -1164,11 +1287,16 @@ const ChainIcon = ({ id }: { id: string }) => {
           <div style={{textAlign:'center',margin:'4px 0'}}><button onClick={()=>setSwap(p=>({...p,fromToken:p.toToken,toToken:p.fromToken,estimatedOut:'',amount:'',route:'',error:'',success:''}))} style={{background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:'50%',width:36,height:36,...s.cyan,fontSize:'1rem',cursor:'pointer'}}>⇅</button></div>
           <div style={{...s.card,marginBottom:16}}><div style={s.label}>TO</div><div style={{display:'flex',gap:8,alignItems:'center'}}><select value={swap.toToken} onChange={e=>setSwap(p=>({...p,toToken:e.target.value,estimatedOut:'',route:'',error:'',success:''}))} style={{flex:1,padding:'10px',background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:8,color:'var(--text)',...s.mono,fontSize:'0.82rem',cursor:'pointer'}}>{SWAP_TOKENS.filter(t=>t!==swap.fromToken).map(t=><option key={t} value={t}>{t}</option>)}</select><div style={{flex:1.5,padding:'10px',background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:8,color:swap.estimatedOut?'#00ff88':'var(--text-muted)',...s.mono,fontSize:'1rem',minHeight:42}}>{swap.estimatedOut||'0.00'}</div></div></div>
           {swap.estimatedOut&&<div style={{...s.card,marginBottom:12,fontSize:'0.7rem',...s.mono}}><div style={{display:'flex',justifyContent:'space-between',marginBottom:6}}><span style={s.muted}>Route</span><span style={s.cyan}>{swap.route}</span></div><div style={{display:'flex',justifyContent:'space-between',marginBottom:6}}><span style={s.muted}>Impact</span><span style={{color:swap.priceImpact<1?'#00ff88':'#ff4466'}}>{swap.priceImpact.toFixed(2)}%</span></div><div style={{display:'flex',justifyContent:'space-between'}}><span style={s.muted}>Gas</span><span style={{color:'#00ff88'}}>FREE ⚡</span></div></div>}
+          <div style={{marginBottom:12}}>
+            <div style={{fontSize:'0.68rem',...s.muted,marginBottom:6}}>Slippage % (default 0.5, max 3)</div>
+            <input type="number" min={0.1} max={3} step={0.1} value={tradeSlippage} onChange={e=>setTradeSlippage(Math.min(3, Math.max(0.1, Number(e.target.value)||0.5)))} style={{width:'100%',padding:'10px',background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:8,color:'var(--text)',...s.mono}}/>
+          </div>
+          {swapBlockReason()&&<div style={{padding:'10px',background:'rgba(255,68,102,0.08)',border:'1px solid rgba(255,68,102,0.2)',borderRadius:8,color:'#ff4466',fontSize:'0.75rem',marginBottom:12}}>{swapBlockReason()}</div>}
           {swap.error&&<div style={{padding:'10px',background:'rgba(255,68,102,0.08)',border:'1px solid rgba(255,68,102,0.2)',borderRadius:8,color:'#ff4466',fontSize:'0.75rem',marginBottom:12}}>⚠ {swap.error}</div>}
           {swap.success&&<div style={{padding:'10px',background:'rgba(0,255,136,0.05)',border:'1px solid rgba(0,255,136,0.2)',borderRadius:8,color:'#00ff88',fontSize:'0.75rem',marginBottom:12}}>{swap.success}</div>}
-          <button onClick={handleSwap} disabled={swap.loading||!swap.amount||swap.simStatus==='simulating'||swap.simStatus==='fail'} style={{width:'100%',padding:'14px',background:swap.loading||!swap.amount?'var(--bg3)':swap.simStatus==='fail'?'#ff4466':swap.simStatus==='ok'?'linear-gradient(135deg,#00cc66,#00ff88)':'linear-gradient(135deg,#627eea,#9945ff)',border:'none',borderRadius:10,color:'#fff',...s.mono,fontSize:'0.9rem',fontWeight:700,cursor:swap.loading||!swap.amount||swap.simStatus==='fail'?'not-allowed':'pointer'}}>{swap.loading?'⏳ Getting quote...':swap.simStatus==='simulating'?'🔍 Simulating...':swap.simStatus==='ok'?`✅ Verified — Swap ${swap.fromToken} to ${swap.toToken}`:swap.simStatus==='fail'?'⚠️ Simulation failed':swap.simStatus==='nowallet'?'🔗 Connect wallet to verify':`🔄 Swap ${swap.fromToken} to ${swap.toToken}`}</button>
-          {swap.simStatus==='fail'&&swap.simError&&<div style={{padding:'10px',background:'rgba(255,68,102,0.08)',border:'1px solid rgba(255,68,102,0.2)',borderRadius:8,color:'#ff4466',fontSize:'0.75rem',marginTop:8}}>⚠️ {swap.simError}</div>}
-          {swap.simStatus==='nowallet'&&<div style={{padding:'10px',background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:8,color:'var(--text-muted)',fontSize:'0.72rem',marginTop:8}}>Connect your wallet to verify this swap before sending it.</div>}
+          {tradeResult&&tradeTab==='swap'&&<div style={{padding:'10px',background:'rgba(0,255,136,0.05)',border:'1px solid rgba(0,255,136,0.2)',borderRadius:8,color:'#00ff88',fontSize:'0.72rem',marginBottom:12,wordBreak:'break-word'}}>Tx <a href={tradeResult.url} target="_blank" rel="noreferrer" style={{color:'#00ff88'}}>{tradeResult.hash}</a></div>}
+          <button onClick={handleSwap} disabled={swap.loading||!swap.amount||!!swapBlockReason()} style={{width:'100%',padding:'14px',background:swap.loading||!swap.amount||swapBlockReason()?'var(--bg3)':'linear-gradient(135deg,#627eea,#9945ff)',border:'none',borderRadius:10,color:'#fff',...s.mono,fontSize:'0.9rem',fontWeight:700,cursor:swap.loading||!swap.amount||swapBlockReason()?'not-allowed':'pointer'}}>{swap.loading?'⏳ Getting quote...':swapBlockReason()||(swap.simStatus==='nowallet'?'🔗 Connect wallet to swap':`🔄 Review Swap ${swap.fromToken} to ${swap.toToken}`)}</button>
+          {swap.simStatus==='nowallet'&&<div style={{padding:'10px',background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:8,color:'var(--text-muted)',fontSize:'0.72rem',marginTop:8}}>Connect your wallet to review and sign this swap.</div>}
           <div style={{textAlign:'center',fontSize:'0.62rem',...s.muted,marginTop:10}}>UniSwap V3 · Gasless ⚡ · TheWall Universal 🦋</div>
             <div style={{...s.card,border:`1px solid ${isPremium?'rgba(0,255,136,0.3)':'var(--border)'}`,background:isPremium?'rgba(0,255,136,0.04)':'var(--bg2)'}}>
               <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:isPremium?8:12}}>
@@ -1404,6 +1532,16 @@ const ChainIcon = ({ id }: { id: string }) => {
           </button>
         ))}
       </nav>
+      {tradeConfirm && (
+        <TradeConfirm
+          quote={tradeConfirm.view}
+          busy={tradeBusy}
+          error={tradeConfirmError}
+          onSlippage={(value) => { void refreshTradeConfirm(value) }}
+          onCancel={() => { if (!tradeBusy) setTradeConfirm(null) }}
+          onConfirm={() => { void executeTrade() }}
+        />
+      )}
     </div>
   )
 }
