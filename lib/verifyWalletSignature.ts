@@ -37,6 +37,7 @@ export async function verifyWalletSignature(opts: {
   const signature = opts.signature.trim()
 
   if (opts.wallet.startsWith('0x')) {
+    if (signature.length > 200) return false
     try {
       const recovered = verifyMessage(opts.message, signature)
       return recovered.toLowerCase() === opts.wallet.toLowerCase()
@@ -45,11 +46,17 @@ export async function verifyWalletSignature(opts: {
     }
   }
 
+  if (signature.length > 130) return false
+
   try {
     const publicKey = new PublicKey(opts.wallet)
-    const signatureBytes = signature.startsWith('0x')
-      ? Buffer.from(signature.slice(2), 'hex')
-      : decodeBase58(signature) || (Buffer.from(signature, 'base64').length === 64 ? Buffer.from(signature, 'base64') : null)
+    let signatureBytes: Buffer | null = null
+    if (/^0x[0-9a-fA-F]+$/.test(signature) && signature.length % 2 === 0) {
+      signatureBytes = Buffer.from(signature.slice(2), 'hex')
+    } else {
+      const base64Bytes = Buffer.from(signature, 'base64')
+      signatureBytes = base64Bytes.length === 64 ? base64Bytes : decodeBase58(signature)
+    }
     if (!signatureBytes || signatureBytes.length !== 64) return false
     const key = createPublicKey({
       key: Buffer.concat([

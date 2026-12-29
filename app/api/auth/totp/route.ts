@@ -12,7 +12,9 @@ import {
 import { verifyWalletSignature } from '@/lib/verifyWalletSignature'
 import {
   confirmWalletTotp,
+  consumeChallengeNonce,
   getWalletTotp,
+  isMissingTotpTableError,
   readStoredTotpSecret,
   upsertPendingWalletTotp,
 } from '@/lib/walletTotpStore'
@@ -22,30 +24,54 @@ export const dynamic = 'force-dynamic'
 
 const emailOtps = new Map<string, { otp: string; expires: number }>()
 const verifyHits = new Map<string, number[]>()
+const RATE_LIMIT_MAX_KEYS = 5000
 
 function clientIp(request: Request): string {
+  // Vercel overwrites x-forwarded-for / x-real-ip with the connecting client address.
+  const realIp = request.headers.get('x-real-ip')?.trim()
+  if (realIp) return realIp
   return (request.headers.get('x-forwarded-for') || 'unknown').split(',')[0].trim()
+}
+
+function sweepRateLimit(now: number, windowMs: number) {
+  Array.from(verifyHits.entries()).forEach(([key, hits]) => {
+    const fresh = hits.filter((t) => now - t < windowMs)
+    if (fresh.length === 0) verifyHits.delete(key)
+    else verifyHits.set(key, fresh)
+  })
 }
 
 function rateLimited(ip: string, limit = 12, windowMs = 15 * 60 * 1000): boolean {
   const now = Date.now()
+  if (verifyHits.size > RATE_LIMIT_MAX_KEYS) sweepRateLimit(now, windowMs)
   const hits = (verifyHits.get(ip) || []).filter((t) => now - t < windowMs)
+  if (hits.length >= limit) {
+    verifyHits.set(ip, hits)
+    return true
+  }
+  if (!verifyHits.has(ip) && verifyHits.size >= RATE_LIMIT_MAX_KEYS) return true
   hits.push(now)
   verifyHits.set(ip, hits)
-  return hits.length > limit
+  return false
 }
 
-function json(data: unknown, status = 200, sessionToken?: string) {
+function cookieOptions(maxAge: number) {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax' as const,
+    path: '/',
+    maxAge,
+  }
+}
+
+function json(data: unknown, status = 200, sessionToken?: string | null) {
   const res = NextResponse.json(data, { status })
   res.headers.set('Cache-Control', 'no-store')
   if (sessionToken) {
-    res.cookies.set(WALLET_SESSION_COOKIE, sessionToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: WALLET_SESSION_MAX_AGE_SEC,
-    })
+    res.cookies.set(WALLET_SESSION_COOKIE, sessionToken, cookieOptions(WALLET_SESSION_MAX_AGE_SEC))
+  } else if (sessionToken === null) {
+    res.cookies.set(WALLET_SESSION_COOKIE, '', cookieOptions(0))
   }
   return res
 }
@@ -80,6 +106,15 @@ async function requireWalletSession(request: Request, body: {
     signature: body.signature,
   })
   if (!ok) return json({ error: 'Wallet signature required' }, 401)
+
+  const consumed = await consumeChallengeNonce({
+    nonce: challenge.nonce,
+    wallet,
+    action: challenge.action,
+    expiresAt: challenge.expiresAt,
+  })
+  if (!consumed) return json({ error: 'Wallet signature required' }, 401)
+
   return { wallet, sessionToken: issueWalletSession(wallet) }
 }
 
@@ -102,7 +137,12 @@ export async function POST(request: Request) {
     const type = body?.type
     const ip = clientIp(request)
 
+    if (type === 'logout') {
+      return json({ ok: true }, 200, null)
+    }
+
     if (type === 'challenge') {
+      if (rateLimited(ip, 20)) return json({ error: 'Too many requests' }, 429)
       const wallet = normalizeWalletAddress(body.wallet)
       const action = typeof body.action === 'string' ? body.action : 'enroll'
       if (!wallet) return json({ error: 'A valid wallet address is required' }, 400)
@@ -144,21 +184,23 @@ export async function POST(request: Request) {
       if (auth instanceof NextResponse) return auth
 
       const row = await getWalletTotp(auth.wallet)
-      if (!row) return json({ valid: false, error: 'No pending authenticator enrollment' }, 400)
-      const secret = readStoredTotpSecret(row)
+      if (!row?.pending_ciphertext) return json({ valid: false, error: 'No pending authenticator enrollment' }, 400)
+      const secret = readStoredTotpSecret(row.pending_ciphertext)
       const valid = await verifyTotpToken(secret, token)
       if (!valid) return json({ valid: false, error: 'Invalid authenticator code' }, 401)
-      await confirmWalletTotp(auth.wallet)
+      const promoted = await confirmWalletTotp(auth.wallet, row.pending_ciphertext)
+      if (!promoted) return json({ valid: false, error: 'Enrollment changed, try again' }, 409)
       return json({ valid: true, enrolled: true }, 200, auth.sessionToken)
     }
 
     if (type === 'status') {
+      if (rateLimited(ip, 20)) return json({ error: 'Too many requests' }, 429)
       const auth = await requireWalletSession(request, { ...body, action: 'session' })
       if (auth instanceof NextResponse) return auth
       const row = await getWalletTotp(auth.wallet)
       return json({
-        enrolled: Boolean(row?.confirmed_at),
-        pending: Boolean(row && !row.confirmed_at),
+        enrolled: Boolean(row?.confirmed_at && row.secret_ciphertext),
+        pending: Boolean(row?.pending_ciphertext),
       }, 200, auth.sessionToken)
     }
 
@@ -171,12 +213,15 @@ export async function POST(request: Request) {
       if (wallet) {
         try {
           const row = await getWalletTotp(wallet)
-          if (row?.confirmed_at) {
-            const valid = await verifyTotpToken(readStoredTotpSecret(row), token)
+          if (row?.confirmed_at && row.secret_ciphertext) {
+            const valid = await verifyTotpToken(readStoredTotpSecret(row.secret_ciphertext), token)
             return json({ valid })
           }
-        } catch {
-          // Fall through to legacy verify if the new table is not migrated yet.
+        } catch (error) {
+          if (!isMissingTotpTableError(error)) {
+            console.error('TOTP wallet lookup failed:', error)
+            return json({ valid: false, error: 'Verification failed' }, 500)
+          }
         }
       }
 

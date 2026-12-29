@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { getEvmEip1193Provider } from '@/lib/clientGaslessSend'
 import { useWallets } from '@privy-io/react-auth'
 
@@ -54,7 +54,18 @@ export default function TotpEnrollCard({
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
 
-  const privyWallet = wallets.find((w: any) => w.walletClientType === 'privy') || wallets[0] || null
+  const privyWallet = walletType === 'smart'
+    ? (wallets.find((w: any) => w.walletClientType === 'privy' && w.address?.toLowerCase() === address?.toLowerCase())
+      || wallets.find((w: any) => w.address?.toLowerCase() === address?.toLowerCase())
+      || null)
+    : null
+
+  useEffect(() => {
+    setQr('')
+    setCode('')
+    setStatus('')
+    setBusy(false)
+  }, [address])
 
   const startEnroll = async () => {
     if (!address) {

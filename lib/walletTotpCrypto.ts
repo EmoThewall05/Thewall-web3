@@ -82,7 +82,13 @@ export function issueChallenge(wallet: string, action: string): {
   const nonce = randomBytes(16).toString('hex')
   const expiresAt = Date.now() + CHALLENGE_TTL_MS
   const message = buildTotpChallengeMessage({ wallet, nonce, expiresAt, action })
-  const body = Buffer.from(JSON.stringify({ wallet, nonce, expiresAt, action })).toString('base64url')
+  const body = Buffer.from(JSON.stringify({
+    purpose: 'challenge',
+    wallet,
+    nonce,
+    expiresAt,
+    action,
+  })).toString('base64url')
   return {
     nonce,
     expiresAt,
@@ -103,11 +109,13 @@ export function readChallenge(token: unknown, expectedWallet: string, expectedAc
   if (!body || !sig || !safeEqual(signPayload(body), sig)) return null
   try {
     const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as {
+      purpose?: string
       wallet?: string
       nonce?: string
       expiresAt?: number
       action?: string
     }
+    if (parsed.purpose !== 'challenge') return null
     if (parsed.wallet !== expectedWallet || parsed.action !== expectedAction) return null
     if (!parsed.nonce || typeof parsed.expiresAt !== 'number' || parsed.expiresAt < Date.now()) return null
     return {
@@ -129,7 +137,7 @@ export function readChallenge(token: unknown, expectedWallet: string, expectedAc
 
 export function issueWalletSession(wallet: string): string {
   const expiresAt = Date.now() + SESSION_TTL_MS
-  const body = Buffer.from(JSON.stringify({ wallet, expiresAt })).toString('base64url')
+  const body = Buffer.from(JSON.stringify({ purpose: 'session', wallet, expiresAt })).toString('base64url')
   return `${body}.${signPayload(body)}`
 }
 
@@ -139,9 +147,11 @@ export function readWalletSession(token: unknown): { wallet: string; expiresAt: 
   if (!body || !sig || !safeEqual(signPayload(body), sig)) return null
   try {
     const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as {
+      purpose?: string
       wallet?: string
       expiresAt?: number
     }
+    if (parsed.purpose !== 'session') return null
     const wallet = normalizeWalletAddress(parsed.wallet)
     if (!wallet || typeof parsed.expiresAt !== 'number' || parsed.expiresAt < Date.now()) return null
     return { wallet, expiresAt: parsed.expiresAt }
