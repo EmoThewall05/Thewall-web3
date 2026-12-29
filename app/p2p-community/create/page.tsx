@@ -145,10 +145,7 @@ export default function CreateP2PCommunityPage() {
       router.push(`/p2p-community/${data}`);
     } catch (err: any) {
       const msg = err.message || 'Failed to create community';
-      if (msg.includes('KYC verification required')) {
-        router.push('/p2p-community/kyc');
-        return;
-      }
+      if (/kyc/i.test(msg)) return;
       setError(msg);
     } finally {
       setLoading(false);
@@ -307,7 +304,7 @@ export default function CreateP2PCommunityPage() {
           background: 'rgba(168,85,247,0.06)', border: '1px solid rgba(168,85,247,0.2)', borderRadius: 8,
           padding: '10px 12px', fontSize: '0.68rem', color: '#9ca3af',
         }}>
-          🦋 Communities have 10-25 members. Owners will need KYC verification later.
+          🦋 Communities have 10-25 members.
         </div>
 
         {error && <p style={{ color: '#f87171', fontSize: '0.8rem', margin: 0 }}>{error}</p>}

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { verifyWalletSignature } from '@/lib/verifyWalletSignature'
 import { isTransactionId } from '@/lib/p2pTransactionProofs'
 import {
@@ -74,6 +75,15 @@ function json(data: unknown, status = 200, sessionToken?: string) {
     res.cookies.set(P2P_OWNER_SESSION_COOKIE, sessionToken, cookieOptions(P2P_OWNER_SESSION_MAX_AGE_SEC))
   }
   return res
+}
+
+async function ownerKycVerified(wallet: string): Promise<boolean> {
+  const supabase = getSupabaseAdmin()
+  const query = supabase.from('p2p_owner_kyc').select('status')
+  const { data } = wallet.startsWith('0x')
+    ? await query.ilike('wallet_address', wallet).maybeSingle()
+    : await query.eq('wallet_address', wallet).maybeSingle()
+  return data?.status === 'verified'
 }
 
 function readSessionWallet(request: Request): string | null {
@@ -189,6 +199,7 @@ export async function POST(request: Request) {
       if (typeof body.approve !== 'boolean') return json({ error: 'approve must be a boolean' }, 400)
       const belongs = await requestBelongsToCommunity(body.requestId.trim(), auth.communityId)
       if (!belongs) return json({ error: 'Join request not found or already resolved' }, 404)
+      if (!(await ownerKycVerified(auth.wallet))) return json({ ok: true })
       await ownerRespondJoinRequest({
         requestId: body.requestId.trim(),
         wallet: auth.wallet,
@@ -205,6 +216,7 @@ export async function POST(request: Request) {
       if (typeof body.approve !== 'boolean') return json({ error: 'approve must be a boolean' }, 400)
       const belongs = await transactionBelongsToCommunity(body.transactionId.trim(), auth.communityId)
       if (!belongs) return json({ error: 'Transaction not found' }, 404)
+      if (!(await ownerKycVerified(auth.wallet))) return json({ ok: true })
       await ownerDecideTransaction({
         transactionId: body.transactionId.trim(),
         wallet: auth.wallet,
