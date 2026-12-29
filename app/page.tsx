@@ -5,6 +5,7 @@ import { isGaslessChain } from '@/lib/gasless'
 import { getEvmEip1193Provider, isUserRejected, signPreparedCalls } from '@/lib/clientGaslessSend'
 import styles from './page.module.css'
 import SmartWalletConnect from '@/components/SmartWalletConnect'
+import TotpEnrollCard from '@/components/TotpEnrollCard'
 import { Connection, PublicKey, Transaction, SystemProgram } from '@solana/web3.js'
 import { useStandardWallets, useSignAndSendTransaction, useWallets as useSolanaWallets } from '@privy-io/react-auth/solana'
 import { usePrivy, useWallets, useSign7702Authorization } from '@privy-io/react-auth'
@@ -51,28 +52,11 @@ const IFRAME_BLOCKED = ['uniswap.org','opensea.io']
 type BottomTab = 'home'|'trade'|'markets'|'copytrade'|'settings'
 
 function TotpQr({ email }: { email: string }) {
-  const [qr, setQr] = useState('')
-  const [loading, setLoading] = useState(true)
-  useEffect(() => {
-    setLoading(true)
-    fetch(`/api/auth/totp?email=${encodeURIComponent(email || 'user@thewall.app')}`)
-      .then(r => r.json())
-      .then(d => { if (d.qrImage) setQr(d.qrImage) })
-      .catch(() => {})
-      .finally(() => setLoading(false))
-  }, [email])
-  if (loading) return <div style={{textAlign:'center',padding:'20px',color:'#00e5ff',fontSize:'0.72rem'}}>⏳ Loading QR code...</div>
-  return qr ? (
-    <div style={{textAlign:'center',marginBottom:16}}>
-      <img src={qr} width={160} height={160} style={{borderRadius:8,border:'2px solid #00e5ff',display:'inline-block'}} alt="QR Code"/>
-      <p style={{fontSize:'0.68rem',color:'#E8F4FD',marginTop:8,fontFamily:'var(--font-mono)'}}>📱 Scan with Google Authenticator</p>
-    </div>
-  ) : (
+  return (
     <div style={{textAlign:'center',padding:'12px',background:'var(--bg2)',border:'1px solid var(--border)',borderRadius:8,marginBottom:16}}>
       <div style={{fontSize:'0.72rem',color:'#E8F4FD',lineHeight:1.8,fontFamily:'var(--font-mono)'}}>
-        1️⃣ Open Google Authenticator<br/>2️⃣ Tap ➕ → Enter setup key<br/>
-        3️⃣ Account: <span style={{color:'#00e5ff'}}>{email||'your@email.com'}</span><br/>
-        4️⃣ Key: <span style={{color:'#00ff88'}}>TheWall Web3</span><br/>5️⃣ Enter 6-digit code below
+        Authenticator setup now requires a connected wallet signature.<br/>
+        Open Settings → Security after login to enroll {email || 'this wallet'}.
       </div>
     </div>
   )
@@ -1249,6 +1233,7 @@ const ChainIcon = ({ id }: { id: string }) => {
           </div>}
           {settingsTab==='security'&&<div style={{position:'relative',zIndex:10000}}>
             <div style={{...s.card,border:`1px solid ${frozen?'rgba(0,255,136,0.3)':'rgba(255,68,102,0.2)'}`}}><div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:8}}><div><div style={{fontSize:'0.82rem',...s.mono,color:'var(--text)',fontWeight:700}}>❄️ Freeze Wallet</div><div style={{fontSize:'0.65rem',...s.muted,marginTop:2}}>{frozen?'Wallet is FROZEN':'Emergency lock'}</div></div><button onClick={()=>{if(!pinSet){alert('Set PIN first!');return}setFrozen(!frozen)}} style={{padding:'8px 14px',background:frozen?'rgba(0,255,136,0.1)':'rgba(255,68,102,0.1)',border:`1px solid ${frozen?'rgba(0,255,136,0.3)':'rgba(255,68,102,0.3)'}`,borderRadius:8,color:frozen?'#00ff88':'#ff4466',...s.mono,fontSize:'0.75rem',cursor:'pointer'}}>{frozen?'Unfreeze':'Freeze'}</button></div><div style={{fontSize:'0.62rem',...s.muted}}>Freezing locks all transactions immediately</div></div>
+            <TotpEnrollCard address={user?.address} walletType={user?.type} />
             <div style={s.card}><div style={{...s.label,marginBottom:12}}>🔑 {pinSet?'CHANGE PIN':'SET PIN'}</div><input type="password" maxLength={6} placeholder="6-digit PIN" value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,'').slice(0,6))} style={{width:'100%',padding:'10px',background:'var(--bg3)',border:'1px solid var(--border)',borderRadius:8,color:'var(--text)',...s.mono,fontSize:'1.2rem',letterSpacing:'0.3em',textAlign:'center',marginBottom:10}}/><button onClick={()=>{if(pin.length===6){setPinSet(true);setPinError('');alert('PIN set!')}else setPinError('6 digits needed')}} style={{width:'100%',padding:'10px',background:'var(--cyan-glow)',border:'1px solid var(--cyan)',borderRadius:8,...s.cyan,...s.mono,fontSize:'0.82rem',cursor:'pointer'}}>✅ {pinSet?'Update':'Set'} PIN</button>{pinError&&<div style={{color:'#ff4466',fontSize:'0.68rem',marginTop:6}}>{pinError}</div>}</div>
             <div style={{...s.label,marginBottom:8}}>CHAIN STATUS</div>
             {[{id:'earth',label:'🌍 Earth',chain:'Ethereum',rpc:'eth.llamarpc.com'},{id:'soul',label:'🌟 Soul',chain:'Solana',rpc:'mainnet-beta.solana.com'},{id:'moon',label:'🌙 Moon',chain:'Monad',rpc:'rpc.monad.xyz'},{id:'orbit',label:'🪐 Orbit',chain:'Arbitrum',rpc:'arb1.arbitrum.io'},{id:'birth',label:'₿ Birth',chain:'Bitcoin',rpc:'mempool.space'},{id:'hood',label:'🏹 Hood',chain:'Robinhood Chain',rpc:'rpc.mainnet.chain.robinhood.com'}].map(c=><div key={c.id} onClick={checkChainStatus} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'10px 12px',background:'var(--bg2)',border:`1px solid ${CHAIN_COLORS[c.id]}22`,borderRadius:8,marginBottom:6,cursor:'pointer'}}><div><div style={{fontSize:'0.75rem',color:'var(--text)',...s.mono}}>{c.label}</div><div style={{fontSize:'0.62rem',...s.muted}}>{c.chain} · {c.rpc}</div></div><div style={{display:'flex',alignItems:'center',gap:6}}><span style={{width:7,height:7,borderRadius:'50%',background:chainStatus[c.id]==='online'?'#00ff88':chainStatus[c.id]==='offline'?'#ff4466':'#888',display:'inline-block'}}/><span style={{fontSize:'0.62rem',color:chainStatus[c.id]==='online'?'#00ff88':'var(--text-muted)',...s.mono}}>{chainStatus[c.id]==='online'?'LIVE':chainStatus[c.id]==='offline'?'DOWN':'···'}</span></div></div>)}

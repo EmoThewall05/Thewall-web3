@@ -113,7 +113,7 @@ Peer-to-peer trading runs inside owner-operated communities.
 
 - **PIN freeze.** Settings can set a 6-digit PIN and freeze the wallet. Unfreeze requires the same PIN. Freeze blocks sends from the UI immediately.
 - **WebAuthn.** `/api/auth/webauthn` issues registration and login challenges.
-- **TOTP.** `/api/auth/totp` issues and verifies authenticator-app codes.
+- **TOTP.** `/api/auth/totp` enrolls a per-wallet authenticator secret after a signed wallet challenge, and verifies 6-digit codes. The shared `TOTP_SECRET` is never returned to the browser.
 - **Account deletion.** `/delete-account` is the public deletion page.
 - **Privacy policy.** `/privacy-policy`.
 - **Alchemy webhooks.** `/api/webhooks/alchemy` and `/api/webhook/base` receive chain activity for monitoring.
@@ -234,7 +234,12 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
 SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
 
 # Security
+# Legacy shared verifier for users who enrolled before per-wallet TOTP.
+# Rotate this value; it was previously exposed by GET /api/auth/totp.
 TOTP_SECRET=your_totp_secret
+# Server-only key used to encrypt per-wallet TOTP secrets and sign wallet sessions.
+# Generate with: openssl rand -hex 32
+TOTP_ENCRYPTION_KEY=your_64_char_hex_key
 ```
 
 ```bash
@@ -282,7 +287,7 @@ These routes exist in `app/api/`.
 |---|---|---|
 | `GET` `POST` | `/api/auth/approve` | Create or read a withdraw approval |
 | `POST` | `/api/auth/webauthn` | WebAuthn challenge |
-| `GET` `POST` | `/api/auth/totp` | Issue or verify a TOTP code |
+| `GET` `POST` | `/api/auth/totp` | GET is closed. POST enrolls or verifies TOTP after wallet auth |
 
 ### EMC, Premium, copy trade
 

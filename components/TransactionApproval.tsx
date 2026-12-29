@@ -7,6 +7,7 @@ interface Props {
   amount?: string
   to?: string
   email?: string
+  walletAddress?: string
   onApproved: () => void
   onRejected: () => void
 }
@@ -18,6 +19,7 @@ export default function TransactionApproval({
   amount,
   to,
   email,
+  walletAddress,
   onApproved,
   onRejected,
 }: Props) {
@@ -88,7 +90,7 @@ export default function TransactionApproval({
       const res = await fetch('/api/auth/totp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type: 'totp', token: totp }),
+        body: JSON.stringify({ type: 'totp', token: totp, wallet: walletAddress }),
       })
       const data = await res.json()
       if (data.valid) setLayer('phone')
