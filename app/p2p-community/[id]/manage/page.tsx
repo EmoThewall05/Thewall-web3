@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, use as usePromise } from 'react';
 import Link from 'next/link';
 import { useAppKitAccount } from '@reown/appkit/react';
-import { getSupabaseBrowser } from '@/lib/supabase';
+import { p2pOwnerRequest } from '@/lib/p2pOwnerClient';
 
 type JoinRequest = {
   id: string;
@@ -47,29 +47,22 @@ export default function ManageCommunityPage({
   const loadRequests = async () => {
     if (!address) return;
     try {
-      const supabase = getSupabaseBrowser();
-      const { data, error: rpcError } = await (supabase.rpc as any)('owner_get_join_requests', {
-        p_community_id: id,
-        p_owner_wallet_address: address,
+      const data = await p2pOwnerRequest<{ requests?: JoinRequest[] }>(address, id, {
+        type: 'join_requests',
       });
-      if (rpcError) throw rpcError;
-      setRequests(data || []);
+      setRequests(data.requests || []);
     } catch (err: any) {
       setError(err.message || 'Failed to load join requests');
     }
   };
 
   const loadTransactions = async () => {
+    if (!address) return;
     try {
-      const supabase = getSupabaseBrowser();
-      const { data, error: txError } = await supabase
-        .from('p2p_transactions')
-        .select('*')
-        .eq('community_id', id)
-        .in('status', ['awaiting_owner', 'verifying'])
-        .order('created_at', { ascending: false });
-      if (txError) throw txError;
-      setTransactions((data as Transaction[]) || []);
+      const data = await p2pOwnerRequest<{ transactions?: Transaction[] }>(address, id, {
+        type: 'transactions',
+      });
+      setTransactions(data.transactions || []);
     } catch (err: any) {
       setError(err.message || 'Failed to load transactions');
     }
@@ -142,13 +135,11 @@ export default function ManageCommunityPage({
     setActingOn(requestId);
     setError(null);
     try {
-      const supabase = getSupabaseBrowser();
-      const { error: rpcError } = await (supabase.rpc as any)('owner_respond_join_request', {
-        p_request_id: requestId,
-        p_owner_wallet_address: address,
-        p_approve: approve,
+      await p2pOwnerRequest(address, id, {
+        type: 'respond_join',
+        requestId,
+        approve,
       });
-      if (rpcError) throw rpcError;
       await loadRequests();
     } catch (err: any) {
       setError(err.message || 'Failed to update request');
@@ -162,13 +153,11 @@ export default function ManageCommunityPage({
     setActingOn(txId);
     setError(null);
     try {
-      const supabase = getSupabaseBrowser();
-      const { error: rpcError } = await (supabase.rpc as any)('owner_decide_p2p_transaction', {
-        p_transaction_id: txId,
-        p_owner_wallet_address: address,
-        p_approve: approve,
+      await p2pOwnerRequest(address, id, {
+        type: 'decide_transaction',
+        transactionId: txId,
+        approve,
       });
-      if (rpcError) throw rpcError;
       await loadTransactions();
     } catch (err: any) {
       setError(err.message || 'Failed to decide transaction');
