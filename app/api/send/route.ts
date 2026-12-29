@@ -1,7 +1,7 @@
 export const runtime = "nodejs"
 
 import { NextRequest, NextResponse } from 'next/server'
-import { getFeeTier } from '@/lib/feeTier'
+import { getFeeTier, peekFeeTier } from '@/lib/feeTier'
 import { getUsdValue } from '@/lib/priceFeed'
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
 import {
@@ -153,6 +153,34 @@ async function simulateEvmTxFrom(chain: string, from: string, to: string, amount
   throw new Error(lastError)
 }
 
+const SOL_TREASURY = 'HkQNve2SA7jwvrRUrAty4EnpYo4VHzPb1pBVq2FdGTQo'
+const EVM_TREASURY = '0x36F0C4Ce3ed7DbfeF2037b6275BFB3096B5e699F'
+
+async function solanaTransfers(serializedTransaction: string): Promise<{ to: string; lamports: number }[]> {
+  const { Transaction } = await import('@solana/web3.js')
+  const tx = Transaction.from(Buffer.from(serializedTransaction, 'base64'))
+  const transfers: { to: string; lamports: number }[] = []
+  for (const ix of tx.instructions) {
+    if (ix.programId.toBase58() !== '11111111111111111111111111111111') continue
+    if (ix.data.length < 12 || ix.data.readUInt32LE(0) !== 2) continue
+    const to = ix.keys[1]?.pubkey.toBase58()
+    if (!to) continue
+    transfers.push({ to, lamports: Number(ix.data.readBigUInt64LE(4)) })
+  }
+  return transfers
+}
+
+async function assertSolanaPlatformFee(serializedTransaction: string, from: string) {
+  const transfers = await solanaTransfers(serializedTransaction)
+  const main = transfers.filter((t) => t.to !== SOL_TREASURY).reduce((sum, t) => sum + t.lamports, 0)
+  const paid = transfers.filter((t) => t.to === SOL_TREASURY).reduce((sum, t) => sum + t.lamports, 0)
+  if (main <= 0) throw new Error('Solana transfer is missing')
+  const tier = await peekFeeTier(from)
+  const required = Math.floor(main * (tier.feePercent / 100))
+  if (tier.isPremium && paid === 0) return
+  if (paid < required) throw new Error('Platform fee is required in the same Solana transaction')
+}
+
 async function broadcastSolTx(signedTx: string): Promise<string> {
   const solanaKey = process.env.THEWALL_SOUL_KEY
   const rpcUrl = `https://solana-mainnet.g.alchemy.com/v2/${solanaKey}`
@@ -247,6 +275,11 @@ export async function POST(req: NextRequest) {
       if (!sponsorWallet || !txSigner || !walletsMatch(sponsorWallet, txSigner)) {
         return NextResponse.json({ error: 'Wallet signature required' }, { status: 401 })
       }
+      try {
+        await assertSolanaPlatformFee(serializedTransaction, sponsorWallet)
+      } catch (e: any) {
+        return NextResponse.json({ error: e.message || 'Platform fee is required' }, { status: 400 })
+      }
       if (await gasSponsorRateLimited(req, sponsorWallet, 'sponsor')) {
         return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
       }
@@ -305,7 +338,10 @@ export async function POST(req: NextRequest) {
           ...gaslessPublicStatus(chain),
         })
       }
-      const prepared = await prepareSponsoredEvmCalls({ chain, from, to, amount: String(amount) })
+      const feeTier = await getFeeTier(from, await getUsdValue(getChain(chain)?.symbol || 'ETH', String(amount)))
+      const feeAmount = parseFloat(String(amount)) * (feeTier.feePercent / 100)
+      const feeWei = '0x' + BigInt(Math.floor(feeAmount * 1e18)).toString(16)
+      const prepared = await prepareSponsoredEvmCalls({ chain, from, to, amount: String(amount), feeWei })
       if (!prepared.ok) {
         return NextResponse.json({
           success: false,

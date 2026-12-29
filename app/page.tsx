@@ -875,6 +875,9 @@ export default function TheWall() {
         tx.recentBlockhash = freshBlockhash
         tx.feePayer = fromPubkey
         tx.add(SystemProgram.transfer({ fromPubkey, toPubkey, lamports }))
+        if(d.fee?.lamports > 0 && d.fee?.treasury){
+          tx.add(SystemProgram.transfer({ fromPubkey, toPubkey: new PublicKey(d.fee.treasury), lamports: d.fee.lamports }))
+        }
 
         const unsignedTxB64 = Buffer.from(tx.serialize({ requireAllSignatures: false, verifySignatures: false })).toString('base64')
         const sponsorRes = await p2pWalletFetch(fromAddr, '/api/send', {action:'sponsor',chain:'SOL',from:fromAddr,serializedTransaction:unsignedTxB64}, (message) => signEmoWalletMessage(fromAddr, message))
@@ -894,26 +897,6 @@ export default function TheWall() {
         }
         setSendSuccess(`✅ ${sendAmount} SOL → ${sendTo.slice(0,8)}... · ${usedGasless ? 'FREE ⚡' : 'network fee'}`)
         setSendAmount(''); setSendTo('')
-
-        if(d.fee?.lamports > 0){
-          try {
-            const feeTx = new Transaction()
-            const freshFeeBlockhash = await getSolanaLatestBlockhash()
-            feeTx.recentBlockhash = freshFeeBlockhash
-            feeTx.feePayer = fromPubkey
-            feeTx.add(SystemProgram.transfer({ fromPubkey, toPubkey: new PublicKey(d.fee.treasury), lamports: d.fee.lamports }))
-            const unsignedFeeTxB64 = Buffer.from(feeTx.serialize({ requireAllSignatures: false, verifySignatures: false })).toString('base64')
-            const feeSponsorRes = await p2pWalletFetch(fromAddr, '/api/send', {action:'sponsor',chain:'SOL',from:fromAddr,serializedTransaction:unsignedFeeTxB64}, (message) => signEmoWalletMessage(fromAddr, message))
-            const feeSponsorData = await feeSponsorRes.json()
-            if(feeSponsorData.success){
-              const sponsoredFeeTxBytes = new Uint8Array(Buffer.from(feeSponsorData.serializedTransaction, 'base64'))
-              await signAndSendTransaction({ transaction: sponsoredFeeTxBytes, wallet: solWallet, chain: 'solana:mainnet' })
-            } else if(feeSponsorData.fallback){
-              const userPaidFeeBytes = new Uint8Array(Buffer.from(unsignedFeeTxB64, 'base64'))
-              await signAndSendTransaction({ transaction: userPaidFeeBytes, wallet: solWallet, chain: 'solana:mainnet' })
-            }
-          } catch {}
-        }
       } else if(sendChain==='BTC'){
         const r=await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'prepare',chain:sendChain,to:sendTo,amount:sendAmount,from:user?.address||''})})
         const d=await r.json()
@@ -993,6 +976,10 @@ export default function TheWall() {
           setSendGasNote(isGaslessChain(sendChain)
             ? 'Network fee · sponsorship unavailable, wallet pays gas'
             : 'Standard network fee · this chain is not gasless-eligible')
+          if (d.fee?.feeWei && d.fee.feeWei !== '0x0' && d.fee?.treasury) {
+            const feeTx = await signer.sendTransaction({ to: d.fee.treasury, value: d.fee.feeWei })
+            await feeTx.wait()
+          }
           setSendSuccess(`✅ ${sendAmount} ${sendChain} → ${sendTo.slice(0,8)}... · network fee · ${txResponse.hash.slice(0,10)}...`)
           setSendAmount(''); setSendTo('')
         }
