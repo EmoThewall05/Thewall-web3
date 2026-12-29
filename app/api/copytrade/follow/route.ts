@@ -1,15 +1,20 @@
 import { NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
+import { requireVerifiedP2pWallet } from '@/lib/p2pWalletSession'
+import { readRateLimited } from '@/lib/readRateLimit'
 
 export async function POST(req: Request) {
   try {
+    if (readRateLimited(req)) return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
     const { follower_address, leader_address, allocation_pct } = await req.json()
 
     if (!follower_address || !leader_address) {
       return NextResponse.json({ error: 'follower_address and leader_address required' }, { status: 400 })
     }
+    const verified = requireVerifiedP2pWallet(req, follower_address)
+    if (!verified) return NextResponse.json({ error: 'Wallet signature required' }, { status: 401 })
 
-    const follower = follower_address.toLowerCase()
+    const follower = verified
     const leader = leader_address.toLowerCase()
     const pct = Math.min(100, Math.max(1, Number(allocation_pct) || 10))
 

@@ -162,6 +162,8 @@ async function fetchSolBalance(address: string) {
 }
 
 export async function GET(req: NextRequest) {
+  const { readRateLimited } = await import('@/lib/readRateLimit')
+  if (readRateLimited(req)) return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
   try {
     const { searchParams } = new URL(req.url)
     const address = (searchParams.get('address') || '').trim()

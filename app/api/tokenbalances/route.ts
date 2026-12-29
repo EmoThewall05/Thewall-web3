@@ -20,6 +20,8 @@ async function alchemyPost(url: string, method: string, params: unknown[]) {
 }
 
 export async function GET(req: NextRequest) {
+  const { readRateLimited } = await import('@/lib/readRateLimit')
+  if (readRateLimited(req)) return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
   const { searchParams } = new URL(req.url);
   const address = searchParams.get('address');
   const network = searchParams.get('network') || 'eth-mainnet';

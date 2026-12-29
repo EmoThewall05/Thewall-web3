@@ -49,10 +49,15 @@ export default function CreateP2PCommunityPage() {
     }
     setSendingOtp(true);
     try {
+      const wallet = address || ownerAddress
+      if (!wallet) throw new Error('Connect a wallet before requesting a code')
+      const { ensureP2pWalletSession } = await import('@/lib/p2pWalletClient')
+      await ensureP2pWalletSession(wallet)
       const res = await fetch('/api/p2p-send-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim() }),
+        credentials: 'include',
+        body: JSON.stringify({ email: email.trim(), wallet }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not send code');

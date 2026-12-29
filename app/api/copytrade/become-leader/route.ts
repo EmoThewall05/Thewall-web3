@@ -1,14 +1,19 @@
 import { NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
+import { requireVerifiedP2pWallet } from '@/lib/p2pWalletSession'
+import { readRateLimited } from '@/lib/readRateLimit'
 
 export async function POST(req: Request) {
   try {
+    if (readRateLimited(req)) return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
     const { wallet_address: raw_address, display_name } = await req.json()
 
     if (!raw_address) {
       return NextResponse.json({ error: 'wallet_address required' }, { status: 400 })
     }
-    const wallet_address = raw_address.toLowerCase()
+    const verified = requireVerifiedP2pWallet(req, raw_address)
+    if (!verified) return NextResponse.json({ error: 'Wallet signature required' }, { status: 401 })
+    const wallet_address = verified
 
     const supabase = getSupabaseAdmin()
 

@@ -1,8 +1,19 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server'
+import { requireVerifiedP2pWallet } from '@/lib/p2pWalletSession'
+import { readRateLimited } from '@/lib/readRateLimit'
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    if (readRateLimited(req)) return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
+    const body = await req.json()
+    const wallet = typeof body?.wallet_address === 'string' ? body.wallet_address : ''
+    const message = typeof body?.message === 'string' ? body.message.trim() : ''
+    if (!wallet || !message || message.length > 2000) {
+      return NextResponse.json({ error: 'wallet_address and message required' }, { status: 400 })
+    }
+    if (!requireVerifiedP2pWallet(req, wallet)) {
+      return NextResponse.json({ error: 'Wallet signature required' }, { status: 401 })
+    }
 
     const res = await fetch('https://thewall-p2p-guard.meradivin.workers.dev', {
       method: 'POST',
@@ -10,12 +21,12 @@ export async function POST(req: NextRequest) {
         'Content-Type': 'application/json',
         'X-Guard-Key': process.env.THEWALL_P2P_GUARD_KEY as string,
       },
-      body: JSON.stringify(body),
-    });
+      body: JSON.stringify({ wallet_address: wallet, message }),
+    })
 
-    const data = await res.json();
-    return NextResponse.json(data, { status: res.status });
+    const data = await res.json()
+    return NextResponse.json(data, { status: res.status })
   } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: err.message }, { status: 500 })
   }
 }
