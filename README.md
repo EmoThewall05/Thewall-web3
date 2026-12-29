@@ -106,8 +106,9 @@ Peer-to-peer trading runs inside owner-operated communities.
 ### Emowall AI
 
 - The butterfly assistant (`EmowallButterfly`, `EmowallChat`) answers wallet, swap, chain, and security questions.
-- `/api/ai` relays chat to the Emowall worker.
-- `/api/gemini` and `/api/gemini-relay` provide the Gemini-backed path used by the AI guardian.
+- `/api/ai` relays chat to the Emowall worker after a signed wallet session.
+- `/api/gemini` is the chat route. It uses `GEMINI_API_KEY` when that key is set. If it is not set, it falls back to Cloudflare Workers AI and then needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`.
+- `/api/gemini-relay` forwards raw Gemini `generateContent` requests and needs `GEMINI_API_KEY`.
 
 ### Safety controls
 
@@ -211,6 +212,10 @@ NEXT_PUBLIC_GAS_POLICY_ID=your_public_gas_policy_id
 # using the server-only THEWALL_SOUL_KEY.
 
 # AI
+# /api/gemini-relay needs GEMINI_API_KEY.
+# /api/gemini uses GEMINI_API_KEY when set. If it is unset, /api/gemini falls back
+# to Cloudflare Workers AI and needs CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.
+# /api/ai relays to the Emowall worker and does not use these keys.
 GEMINI_API_KEY=your_gemini_api_key
 GEMINI_MODEL=optional_gemini_model
 CLOUDFLARE_ACCOUNT_ID=your_cloudflare_account_id
@@ -328,9 +333,9 @@ These routes exist in `app/api/`.
 
 | Method | Path | Role |
 |---|---|---|
-| `POST` | `/api/ai` | Emowall AI chat |
-| `POST` | `/api/gemini` | Gemini chat |
-| `POST` | `/api/gemini-relay` | Gemini relay |
+| `POST` | `/api/ai` | Emowall AI chat after a signed wallet session |
+| `POST` | `/api/gemini` | Chat route. Uses `GEMINI_API_KEY` when set; otherwise Cloudflare Workers AI with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` |
+| `POST` | `/api/gemini-relay` | Gemini `generateContent` relay. Needs `GEMINI_API_KEY` |
 | `POST` | `/api/webhooks/alchemy` | Alchemy webhook |
 | `POST` | `/api/webhook/base` | Base webhook |
 

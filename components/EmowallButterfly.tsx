@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import { useAppKitAccount } from '@reown/appkit/react'
+import { p2pWalletFetch } from '@/lib/p2pWalletClient'
 
 type BfState = 'idle' | 'chat' | 'alert' | 'held'
 
@@ -71,7 +72,7 @@ async function getOrCreateEmoKey(): Promise<string> {
 }
 
 export default function EmowallButterfly() {
-  const { isConnected } = useAppKitAccount()
+  const { isConnected, address } = useAppKitAccount()
   const bfRef   = useRef<HTMLDivElement>(null)
   const chatRef = useRef<HTMLDivElement>(null)
   const raf     = useRef<number>(0)
@@ -221,16 +222,13 @@ export default function EmowallButterfly() {
     setMsgs(p=>[...p,{role:'user',text:val}])
     setMsgs(p=>[...p,{role:'ai',text:'🦋 thinking...'}])
     try {
-      const res=await fetch('/api/ai',{
-        method:'POST',
-        headers:{
-          'Content-Type':'application/json',
-          'x-emo-key': emoKey.current
-        },
-        body:JSON.stringify({
-          message: val,
-          history: chatHistory.current
-        })
+      if (!address) {
+        setMsgs(p=>[...p.slice(0,-1),{role:'ai',text:'🦋 Please connect your wallet first — tap Sign Up / Login to chat with me!'}])
+        return
+      }
+      const res=await p2pWalletFetch(address, '/api/ai', {
+        message: val,
+        history: chatHistory.current
       })
       const data=await res.json()
       const reply=data?.reply||'🦋 Ask me about your wallet!'

@@ -2,6 +2,8 @@ export const runtime = 'nodejs'
 export const preferredRegion = 'iad1'
 export const dynamic = 'force-dynamic'
 
+import { readAiProxyJson } from '@/lib/aiProxyGuard'
+
 const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash'
 const RETIRED_GEMINI_MODELS = new Set([
   'gemini-2.0-flash',
@@ -28,8 +30,11 @@ function resolveGeminiModel(requested?: string) {
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json()
-    const { model, contents, generationConfig } = body
+    const parsed = await readAiProxyJson(request)
+    if (!parsed.ok) {
+      return Response.json({ error: parsed.error }, { status: parsed.status })
+    }
+    const { model, contents, generationConfig } = parsed.body
 
     if (!contents) {
       return Response.json({ error: 'Missing contents' }, { status: 400 })
