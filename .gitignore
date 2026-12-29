@@ -4,6 +4,7 @@ node_modules/
 .env.local
 .env*.local
 .next/
+tsconfig.tsbuildinfo
 Thewall-web3/
 next-env.d.ts
 .env.production
