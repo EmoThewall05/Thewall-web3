@@ -1,4 +1,4 @@
-export const runtime = "edge"
+export const runtime = "nodejs"
 
 import { NextRequest, NextResponse } from 'next/server'
 import { getFeeTier } from '@/lib/feeTier'
@@ -19,6 +19,13 @@ import {
   solanaRelayerConfigured,
 } from '@/lib/alchemyWallet'
 import { isGaslessChain } from '@/lib/gasless'
+import {
+  gasSponsorRateLimited,
+  preparedCallsFrom,
+  requireGasSponsorWallet,
+  solanaSponsorSigner,
+  walletsMatch,
+} from '@/lib/gasSponsorAuth'
 
 const EXPLORERS: Record<string, string> = {
   ETH: 'https://etherscan.io/tx/', ARB: 'https://arbiscan.io/tx/', OP: 'https://optimistic.etherscan.io/tx/',
@@ -165,16 +172,6 @@ function assertSponsorable(tx: any, relayer: any) {
   if (signers.size > 1) throw new Error('Transaction not sponsorable')
 }
 
-// Best-effort limiter (in-memory, per server instance).
-const sponsorHits = new Map<string, number[]>()
-function sponsorRateLimited(ip: string) {
-  const now = Date.now()
-  const hits = (sponsorHits.get(ip) || []).filter(t => now - t < 60000)
-  hits.push(now)
-  sponsorHits.set(ip, hits)
-  return hits.length > 10
-}
-
 // Self-hosted fee-payer relayer (replaces deprecated Alchemy Gas Manager,
 // which went enterprise-only). Sets our funded relayer wallet as feePayer
 // on the unsigned tx and co-signs it, so the user never needs SOL for fees.
@@ -235,8 +232,14 @@ export async function POST(req: NextRequest) {
       if (!serializedTransaction) {
         return NextResponse.json({ success: false, fallback: true, error: 'serializedTransaction required' })
       }
-      const clientIp = (req.headers.get('x-forwarded-for') || 'unknown').split(',')[0].trim()
-      if (sponsorRateLimited(clientIp)) return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
+      const sponsorWallet = requireGasSponsorWallet(req, from)
+      const txSigner = await solanaSponsorSigner(serializedTransaction)
+      if (!sponsorWallet || !txSigner || !walletsMatch(sponsorWallet, txSigner)) {
+        return NextResponse.json({ error: 'Wallet signature required' }, { status: 401 })
+      }
+      if (await gasSponsorRateLimited(req, sponsorWallet, 'sponsor')) {
+        return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
+      }
 
       if (solanaRelayerConfigured()) {
         try {
@@ -277,6 +280,13 @@ export async function POST(req: NextRequest) {
       if (!/^0x[a-fA-F0-9]{40}$/.test(from) || !/^0x[a-fA-F0-9]{40}$/.test(to)) {
         return NextResponse.json({ success: false, fallback: true, error: 'Invalid EVM address' })
       }
+      const sponsorWallet = requireGasSponsorWallet(req, from)
+      if (!sponsorWallet) {
+        return NextResponse.json({ error: 'Wallet signature required' }, { status: 401 })
+      }
+      if (await gasSponsorRateLimited(req, sponsorWallet, 'prepare-gasless')) {
+        return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
+      }
       if (!isGaslessChain(chain)) {
         return NextResponse.json({
           success: false,
@@ -307,6 +317,14 @@ export async function POST(req: NextRequest) {
     if (action === 'send-gasless' && chain !== 'SOL') {
       if (!preparedCalls) {
         return NextResponse.json({ success: false, fallback: true, error: 'preparedCalls required' })
+      }
+      const sponsorWallet = requireGasSponsorWallet(req, from)
+      const preparedFrom = preparedCallsFrom(preparedCalls)
+      if (!sponsorWallet || (preparedFrom && !walletsMatch(sponsorWallet, preparedFrom))) {
+        return NextResponse.json({ error: 'Wallet signature required' }, { status: 401 })
+      }
+      if (await gasSponsorRateLimited(req, sponsorWallet, 'send-gasless')) {
+        return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
       }
       if (!isGaslessChain(chain)) {
         return NextResponse.json({ success: false, fallback: true, error: 'Chain is not eligible for gas sponsorship' })

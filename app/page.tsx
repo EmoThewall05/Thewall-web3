@@ -748,7 +748,7 @@ export default function TheWall() {
         tx.add(SystemProgram.transfer({ fromPubkey, toPubkey, lamports: d.tx.lamports }))
 
         const unsignedTxB64 = Buffer.from(tx.serialize({ requireAllSignatures: false, verifySignatures: false })).toString('base64')
-        const sponsorRes = await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'sponsor',chain:'SOL',serializedTransaction:unsignedTxB64})})
+        const sponsorRes = await p2pWalletFetch(fromAddr, '/api/send', {action:'sponsor',chain:'SOL',from:fromAddr,serializedTransaction:unsignedTxB64}, (message) => signEmoWalletMessage(fromAddr, message))
         const sponsorData = await sponsorRes.json()
         let usedGasless = false
         if(sponsorData.success && sponsorData.serializedTransaction){
@@ -774,7 +774,7 @@ export default function TheWall() {
             feeTx.feePayer = fromPubkey
             feeTx.add(SystemProgram.transfer({ fromPubkey, toPubkey: new PublicKey(d.fee.treasury), lamports: d.fee.lamports }))
             const unsignedFeeTxB64 = Buffer.from(feeTx.serialize({ requireAllSignatures: false, verifySignatures: false })).toString('base64')
-            const feeSponsorRes = await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'sponsor',chain:'SOL',serializedTransaction:unsignedFeeTxB64})})
+            const feeSponsorRes = await p2pWalletFetch(fromAddr, '/api/send', {action:'sponsor',chain:'SOL',from:fromAddr,serializedTransaction:unsignedFeeTxB64}, (message) => signEmoWalletMessage(fromAddr, message))
             const feeSponsorData = await feeSponsorRes.json()
             if(feeSponsorData.success){
               const sponsoredFeeTxBytes = new Uint8Array(Buffer.from(feeSponsorData.serializedTransaction, 'base64'))
@@ -828,11 +828,11 @@ export default function TheWall() {
         let sentGasless = false
         if (isGaslessChain(sendChain)) {
           try {
-            const prepGasless = await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'prepare-gasless',chain:sendChain,to:sendTo,amount:sendAmount,from:fromAddr})})
+            const prepGasless = await p2pWalletFetch(fromAddr, '/api/send', {action:'prepare-gasless',chain:sendChain,to:sendTo,amount:sendAmount,from:fromAddr}, (message) => signEmoWalletMessage(fromAddr, message))
             const gaslessPrep = await prepGasless.json()
             if (gaslessPrep.success && gaslessPrep.preparedCalls) {
               const signedCalls = await signPreparedCalls(gaslessPrep.preparedCalls, { address: fromAddr, signPersonal, signTypedData, sign7702 })
-              const sendGasless = await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'send-gasless',chain:sendChain,preparedCalls:signedCalls})})
+              const sendGasless = await p2pWalletFetch(fromAddr, '/api/send', {action:'send-gasless',chain:sendChain,from:fromAddr,preparedCalls:signedCalls}, (message) => signEmoWalletMessage(fromAddr, message))
               const gaslessSent = await sendGasless.json()
               if (gaslessSent.success) {
                 sentGasless = true
