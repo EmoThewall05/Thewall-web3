@@ -1,11 +1,15 @@
 'use client'
 
 import { useState, useRef, useEffect } from 'react'
+import { useAppKitAccount } from '@reown/appkit/react'
+import { p2pWalletFetch } from '@/lib/p2pWalletClient'
+import { fitAiChatHistory } from '@/lib/aiChatRequest'
 
 export default function EmowallChat() {
   const [messages, setMessages] = useState<{ role: string; content: string }[]>([])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
+  const { address } = useAppKitAccount()
   const scrollRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -23,10 +27,20 @@ export default function EmowallChat() {
     setLoading(true)
 
     try {
-      const response = await fetch('/api/ai', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: userMessage, history: messages }),
+      if (!address) {
+        setMessages(prev => [...prev, { role: 'assistant', content: 'Connect your wallet to chat.' }])
+        setLoading(false)
+        return
+      }
+      const history = fitAiChatHistory(messages, userMessage, address)
+      if (!history) {
+        setMessages(prev => [...prev, { role: 'assistant', content: 'That message is too long. Try a shorter one.' }])
+        setLoading(false)
+        return
+      }
+      const response = await p2pWalletFetch(address, '/api/ai', {
+        message: userMessage,
+        history,
       })
 
       const data = await response.json()
