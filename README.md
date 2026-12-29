@@ -311,9 +311,11 @@ These routes exist in `app/api/`.
 |---|---|---|
 | `POST` | `/api/p2p-send-otp` | Send email OTP |
 | `POST` | `/api/p2p-verify` | Verify OTP |
-| `POST` | `/api/p2p-kyc/upload-url` | Signed KYC upload URL |
-| `POST` | `/api/p2p-kyc/complete` | Mark KYC upload complete |
-| `POST` | `/api/p2p-kyc/signed-url` | Signed KYC read URL |
+| `POST` | `/api/p2p-kyc/upload-url` | Signed KYC upload URL after a signed wallet session |
+| `POST` | `/api/p2p-kyc/complete` | Mark KYC upload complete after a signed wallet session |
+| `POST` | `/api/p2p-kyc/signed-url` | Signed KYC read URL after a signed wallet session |
+| `POST` | `/api/p2p-kyc/status` | Owner KYC status only, after a signed wallet session |
+| `POST` | `/api/p2p-kyc/submit` | Submit owner KYC after a signed wallet session |
 | `POST` | `/api/p2p-wallet` | Signed wallet challenge and short-lived P2P session |
 | `POST` | `/api/p2p-transaction` | Read one transaction after a signed wallet session |
 | `POST` | `/api/p2p-transaction-proofs/upload-url` | Signed proof upload URL after a signed wallet session |
