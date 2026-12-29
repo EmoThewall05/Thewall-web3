@@ -207,7 +207,7 @@ LIFI_API_KEY=your_lifi_api_key
 
 # Wallet-specific RPC keys used by balances, NFTs, and history
 THEWALL_EARTH_MAIN_KEY=your_ethereum_alchemy_key
-NEXT_PUBLIC_ALCHEMY_API_KEY=your_public_alchemy_key
+# Prices are fetched server-side with ALCHEMY_API_KEY. Do not put that key in a NEXT_PUBLIC_ variable.
 NEXT_PUBLIC_GAS_POLICY_ID=your_public_gas_policy_id
 # Do not set NEXT_PUBLIC_SOLANA_KEY. Browser Solana RPC goes through /api/solana
 # using the server-only THEWALL_SOUL_KEY.

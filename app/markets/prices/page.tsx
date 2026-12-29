@@ -23,7 +23,6 @@ interface PricePoint {
 }
 
 export default function AlchemyPricesDashboard() {
-  const alchemyKey = process.env.NEXT_PUBLIC_ALCHEMY_API_KEY || '';
   const [currentPrices, setCurrentPrices] = useState<any[]>([]);
   const [historicalData, setHistoricalData] = useState<PricePoint[]>([]);
   const [selectedCoinIndex, setSelectedCoinIndex] = useState(0);
@@ -35,16 +34,8 @@ export default function AlchemyPricesDashboard() {
 
   // Fetch current prices
   const fetchCurrent = async () => {
-    if (!alchemyKey) {
-      setError('Alchemy API key not configured. Please add NEXT_PUBLIC_ALCHEMY_API_KEY to your .env.local file');
-      setLoading(false);
-      return;
-    }
-
     try {
-      const res = await fetch(
-        `https://api.g.alchemy.com/prices/v1/\( {alchemyKey}/tokens/by-symbol?symbols= \){symbols.join(',')}`
-      );
+      const res = await fetch('/api/alchemy-prices');
 
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}: Failed to fetch current prices`);
@@ -61,8 +52,6 @@ export default function AlchemyPricesDashboard() {
 
   // Fetch historical prices
   const fetchHistorical = async (days: number) => {
-    if (!alchemyKey) return;
-
     setLoading(true);
     setError('');
 
@@ -70,7 +59,7 @@ export default function AlchemyPricesDashboard() {
     const startTime = new Date(Date.now() - days * 86400000).toISOString();
 
     try {
-      const res = await fetch(`https://api.g.alchemy.com/prices/v1/${alchemyKey}/tokens/historical`, {
+      const res = await fetch('/api/alchemy-prices', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -99,7 +88,7 @@ export default function AlchemyPricesDashboard() {
   useEffect(() => {
     fetchCurrent();
     fetchHistorical(timeRangeDays);
-  }, [alchemyKey, timeRangeDays, selectedCoinIndex]);
+  }, [timeRangeDays, selectedCoinIndex]);
 
   // Chart data
   const chartData = {
