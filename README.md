@@ -99,7 +99,7 @@ Peer-to-peer trading runs inside owner-operated communities.
 3. **Email OTP.** `/api/p2p-send-otp` and `/api/p2p-verify` verify members.
 4. **Discovery.** `/p2p-community` lists communities with search and an All / Mine filter, plus member counts.
 5. **Offers.** Members post buy/sell offers in EMC and the supported chain currencies. The UI loads them with the `list_p2p_offers` RPC.
-6. **Owner controls.** `/p2p-community/[id]/manage` lets the owner approve or reject members and review trades.
+6. **Owner controls.** `/p2p-community/[id]/manage` lets the owner approve or reject members and review trades. Those actions go through `/api/p2p-owner` after a signed wallet challenge.
 7. **Trade proofs.** Buyers and sellers upload proof images through `/api/p2p-transaction-proofs/*`. Reads use short-lived signed URLs.
 8. **Community chat.** `/api/p2p-chat` backs in-community messaging. `PeguardChatWidget` is mounted on community pages.
 
@@ -318,6 +318,7 @@ These routes exist in `app/api/`.
 | `POST` | `/api/p2p-transaction-proofs/complete` | Mark proof upload complete |
 | `POST` | `/api/p2p-transaction-proofs/signed-url` | Signed proof read URL |
 | `POST` | `/api/p2p-chat` | Community chat |
+| `POST` | `/api/p2p-owner` | Owner join-request and trade decisions after a signed wallet challenge |
 
 ### AI and webhooks
 
