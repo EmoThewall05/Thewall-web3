@@ -61,6 +61,8 @@ Gas sponsorship is defined in `lib/gasless.ts` and `lib/evmChains.ts`.
 That is **25 gasless networks**: Solana + 23 BSO EVM chains + MegaETH.
 
 - Users confirm sponsorship once through `GaslessConsentBanner`. The choice is stored under `thewall.gaslessConsent.v1`.
+- `prepare-gasless`, `send-gasless`, and Solana `sponsor` require a signed wallet session for the `from` wallet.
+- Sponsor attempts are limited per wallet and per IP. After deploy, apply `supabase/migrations/20261229213000_gas_sponsor_rate_limits.sql`. Until that table exists, the route uses in-memory limits.
 - If `ALCHEMY_GAS_POLICY_ID` is missing, or sponsorship is declined, the send falls back to user-paid gas.
 - Chains outside the gasless set still send normally; the user pays gas.
 
@@ -282,7 +284,7 @@ These routes exist in `app/api/`.
 
 | Method | Path | Role |
 |---|---|---|
-| `POST` | `/api/send` | Prepare, sponsor, simulate, broadcast |
+| `POST` | `/api/send` | Prepare, simulate, and broadcast. Gas sponsorship requires a signed wallet session for `from` |
 | `POST` | `/api/swap` | 1inch quote and simulate |
 | `POST` | `/api/bridge` | LI.FI quote and transaction request |
 
