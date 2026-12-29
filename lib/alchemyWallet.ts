@@ -87,6 +87,7 @@ export async function prepareSponsoredEvmCalls(opts: {
   from: string
   to: string
   amount: string
+  feeWei?: string
 }): Promise<{ ok: true; prepared: any; provider: string } | { ok: false; reason: string }> {
   const chainCfg = getChain(opts.chain)
   const provider = getGaslessProvider(opts.chain)
@@ -102,11 +103,18 @@ export async function prepareSponsoredEvmCalls(opts: {
     const data = await alchemyWalletRpc('wallet_prepareCalls', [{
       from: opts.from,
       chainId: chainIdHex(chainCfg.chainId),
-      calls: [{
-        to: opts.to,
-        data: '0x',
-        value: nativeAmountToHex(opts.amount),
-      }],
+      calls: [
+        {
+          to: opts.to,
+          data: '0x',
+          value: nativeAmountToHex(opts.amount),
+        },
+        ...(opts.feeWei && opts.feeWei !== '0x0' ? [{
+          to: '0x36F0C4Ce3ed7DbfeF2037b6275BFB3096B5e699F',
+          data: '0x',
+          value: opts.feeWei,
+        }] : []),
+      ],
       capabilities: {
         paymasterService: { policyId },
       },
