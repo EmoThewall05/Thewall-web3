@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo, use as usePromise } from 'react';
 import Link from 'next/link';
 import { useAppKitAccount } from '@reown/appkit/react';
 import { p2pOwnerRequest } from '@/lib/p2pOwnerClient';
+import { p2pWalletFetch } from '@/lib/p2pWalletClient';
 
 type JoinRequest = {
   id: string;
@@ -104,13 +105,8 @@ export default function ManageCommunityPage({
       await Promise.all(transactions.map(async (tx) => {
         if (!tx.buyer_proof_image_url && !tx.seller_proof_image_url) return;
         try {
-          const res = await fetch('/api/p2p-transaction-proofs/signed-url', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              wallet_address: address,
-              transaction_id: tx.id,
-            }),
+          const res = await p2pWalletFetch(address, '/api/p2p-transaction-proofs/signed-url', {
+            transaction_id: tx.id,
           });
           const payload = await res.json();
           if (!res.ok) return;

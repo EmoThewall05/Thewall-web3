@@ -5,19 +5,19 @@ import {
   P2P_TRANSACTION_PROOFS_BUCKET,
   buildProofObjectPath,
   isTransactionId,
-  normalizeWalletAddress,
   validateProofFileMeta,
   walletsMatch,
 } from '@/lib/p2pTransactionProofs'
+import { requireVerifiedP2pWallet } from '@/lib/p2pWalletSession'
 
 export const runtime = 'nodejs'
 
 export async function POST(request: Request) {
   try {
     const body = await request.json()
-    const walletAddress = normalizeWalletAddress(body?.wallet_address)
+    const walletAddress = requireVerifiedP2pWallet(request, body?.wallet_address)
     if (!walletAddress) {
-      return NextResponse.json({ error: 'A valid wallet address is required' }, { status: 400 })
+      return NextResponse.json({ error: 'Wallet signature required' }, { status: 401 })
     }
     if (!isTransactionId(body?.transaction_id)) {
       return NextResponse.json({ error: 'A valid transaction ID is required' }, { status: 400 })
