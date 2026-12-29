@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams } from 'next/navigation';
 import { useAppKitAccount } from '@reown/appkit/react';
 import { getSupabaseBrowser } from '@/lib/supabase';
+import { p2pWalletFetch } from '@/lib/p2pWalletClient';
 import {
   P2P_TRANSACTION_PROOF_MAX_BYTES,
   P2P_TRANSACTION_PROOFS_BUCKET,
@@ -35,20 +36,39 @@ export default function TransactionPage() {
   const verifyTriggered = useRef(false);
 
   const loadTx = useCallback(async () => {
-    const { data, error } = await supabase
-      .from('p2p_transactions')
-      .select('*')
-      .eq('id', txId)
-      .single();
-    if (!error) setTx(data);
+    if (!address) {
+      setTx(null);
+      setLoading(false);
+      return;
+    }
+    try {
+      const res = await p2pWalletFetch(address, '/api/p2p-transaction', {
+        transaction_id: txId,
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        setTx(null);
+        setError(payload.error || 'Failed to load transaction');
+      } else {
+        setTx(payload.transaction);
+        setError('');
+      }
+    } catch (err: any) {
+      setTx(null);
+      setError(err.message || 'Failed to load transaction');
+    }
     setLoading(false);
-  }, [txId, supabase]);
+  }, [txId, address]);
 
   useEffect(() => {
     loadTx();
+  }, [loadTx]);
+
+  useEffect(() => {
+    if (!tx?.id) return;
     const interval = setInterval(loadTx, 5000);
     return () => clearInterval(interval);
-  }, [loadTx]);
+  }, [loadTx, tx?.id]);
 
   // Auto-trigger worker verification once both proofs are in (status flips to 'verifying')
   useEffect(() => {
@@ -86,13 +106,8 @@ export default function TransactionPage() {
       }
 
       try {
-        const res = await fetch('/api/p2p-transaction-proofs/signed-url', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            wallet_address: address,
-            transaction_id: tx.id,
-          }),
+        const res = await p2pWalletFetch(address, '/api/p2p-transaction-proofs/signed-url', {
+          transaction_id: tx.id,
         });
         const payload = await res.json();
         if (!res.ok) {
@@ -131,16 +146,11 @@ export default function TransactionPage() {
           throw new Error('Each proof image must be 5 MB or smaller');
         }
 
-        const signedRes = await fetch('/api/p2p-transaction-proofs/upload-url', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            wallet_address: address,
-            transaction_id: tx.id,
-            content_type: mimeType,
-            file_size: proofFile.size,
-            file_name: proofFile.name,
-          }),
+        const signedRes = await p2pWalletFetch(address, '/api/p2p-transaction-proofs/upload-url', {
+          transaction_id: tx.id,
+          content_type: mimeType,
+          file_size: proofFile.size,
+          file_name: proofFile.name,
         });
         const signed = await signedRes.json();
         if (!signedRes.ok) throw new Error(signed.error || 'Failed to start proof upload');
@@ -150,14 +160,9 @@ export default function TransactionPage() {
           .uploadToSignedUrl(signed.path, signed.token, proofFile, { contentType: mimeType });
         if (uploadError) throw uploadError;
 
-        const completeRes = await fetch('/api/p2p-transaction-proofs/complete', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            wallet_address: address,
-            transaction_id: tx.id,
-            path: signed.path,
-          }),
+        const completeRes = await p2pWalletFetch(address, '/api/p2p-transaction-proofs/complete', {
+          transaction_id: tx.id,
+          path: signed.path,
         });
         const complete = await completeRes.json();
         if (!completeRes.ok) throw new Error(complete.error || 'Proof upload verification failed');
@@ -184,8 +189,9 @@ export default function TransactionPage() {
     loadTx();
   };
 
+  if (!address) return <div style={{ padding: '24px', color: '#e8f4fd' }}>Connect your wallet to view this transaction.</div>;
   if (loading) return <div style={{ padding: '24px', color: '#e8f4fd' }}>Loading transaction...</div>;
-  if (!tx) return <div style={{ padding: '24px', color: '#e8f4fd' }}>Transaction not found.</div>;
+  if (!tx) return <div style={{ padding: '24px', color: '#e8f4fd' }}>{error || 'Transaction not found.'}</div>;
 
   const statusColor: Record<string, string> = {
     pending: '#ffd700',

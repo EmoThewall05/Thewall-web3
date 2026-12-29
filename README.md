@@ -100,7 +100,7 @@ Peer-to-peer trading runs inside owner-operated communities.
 4. **Discovery.** `/p2p-community` lists communities with search and an All / Mine filter, plus member counts.
 5. **Offers.** Members post buy/sell offers in EMC and the supported chain currencies. The UI loads them with the `list_p2p_offers` RPC.
 6. **Owner controls.** `/p2p-community/[id]/manage` lets the owner approve or reject members and review trades. Those actions go through `/api/p2p-owner` after a signed wallet challenge.
-7. **Trade proofs.** Buyers and sellers upload proof images through `/api/p2p-transaction-proofs/*`. Reads use short-lived signed URLs.
+7. **Trade proofs.** Buyers and sellers upload proof images through `/api/p2p-transaction-proofs/*` after a signed wallet challenge. Reads use short-lived signed URLs for the verified buyer, seller, or community owner.
 8. **Community chat.** `/api/p2p-chat` backs in-community messaging. `PeguardChatWidget` is mounted on community pages.
 
 ### Emowall AI
@@ -314,9 +314,11 @@ These routes exist in `app/api/`.
 | `POST` | `/api/p2p-kyc/upload-url` | Signed KYC upload URL |
 | `POST` | `/api/p2p-kyc/complete` | Mark KYC upload complete |
 | `POST` | `/api/p2p-kyc/signed-url` | Signed KYC read URL |
-| `POST` | `/api/p2p-transaction-proofs/upload-url` | Signed proof upload URL |
-| `POST` | `/api/p2p-transaction-proofs/complete` | Mark proof upload complete |
-| `POST` | `/api/p2p-transaction-proofs/signed-url` | Signed proof read URL |
+| `POST` | `/api/p2p-wallet` | Signed wallet challenge and short-lived P2P session |
+| `POST` | `/api/p2p-transaction` | Read one transaction after a signed wallet session |
+| `POST` | `/api/p2p-transaction-proofs/upload-url` | Signed proof upload URL after a signed wallet session |
+| `POST` | `/api/p2p-transaction-proofs/complete` | Mark proof upload complete after a signed wallet session |
+| `POST` | `/api/p2p-transaction-proofs/signed-url` | Signed proof read URL after a signed wallet session |
 | `POST` | `/api/p2p-chat` | Community chat |
 | `POST` | `/api/p2p-owner` | Owner join-request and trade decisions after a signed wallet challenge |
 
