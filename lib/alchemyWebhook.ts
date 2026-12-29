@@ -28,18 +28,20 @@ function signaturesMatch(expected: string, received: string): boolean {
   return timingSafeEqual(left, right)
 }
 
-export function verifyAlchemyWebhookSignature(rawBody: string, signature: string | null): boolean {
-  const secret = process.env.ALCHEMY_WEBHOOK_SECRET?.trim()
+export function verifyAlchemyWebhookSignature(rawBody: string, signature: string | null, secret: string): boolean {
   if (!secret || !signature) return false
   const digest = createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex')
   return signaturesMatch(digest, signature.trim())
 }
 
-export async function readVerifiedAlchemyWebhook(request: Request): Promise<
+export async function readVerifiedAlchemyWebhook(
+  request: Request,
+  secretEnv: 'ALCHEMY_WEBHOOK_SECRET' | 'BASE_WEBHOOK_SECRET' = 'ALCHEMY_WEBHOOK_SECRET',
+): Promise<
   | { ok: true; payload: AlchemyWebhookPayload }
   | { ok: false; status: number; error: string }
 > {
-  const secret = process.env.ALCHEMY_WEBHOOK_SECRET?.trim()
+  const secret = process.env[secretEnv]?.trim()
   if (!secret) return { ok: false, status: 503, error: 'Webhook secret is not configured' }
 
   const rawBody = await request.text()
@@ -48,7 +50,7 @@ export async function readVerifiedAlchemyWebhook(request: Request): Promise<
   }
 
   const signature = request.headers.get('x-alchemy-signature')
-  if (!verifyAlchemyWebhookSignature(rawBody, signature)) {
+  if (!verifyAlchemyWebhookSignature(rawBody, signature, secret)) {
     return { ok: false, status: 401, error: 'Invalid signature' }
   }
 

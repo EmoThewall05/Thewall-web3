@@ -6,7 +6,7 @@ import { alchemyActivities, readVerifiedAlchemyWebhook } from '@/lib/alchemyWebh
 
 export async function POST(req: Request) {
   try {
-    const verified = await readVerifiedAlchemyWebhook(req)
+    const verified = await readVerifiedAlchemyWebhook(req, 'BASE_WEBHOOK_SECRET')
     if (!verified.ok) {
       return NextResponse.json({ error: verified.error }, { status: verified.status })
     }

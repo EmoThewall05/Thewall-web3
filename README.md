@@ -118,7 +118,7 @@ Peer-to-peer trading runs inside owner-operated communities.
 - **TOTP.** `/api/auth/totp` enrolls a per-wallet authenticator secret after a signed wallet challenge, and verifies 6-digit codes. The shared `TOTP_SECRET` is never returned to the browser.
 - **Account deletion.** `/delete-account` is the public deletion page.
 - **Privacy policy.** `/privacy-policy`.
-- **Alchemy webhooks.** `/api/webhooks/alchemy` and `/api/webhook/base` verify `x-alchemy-signature` with `ALCHEMY_WEBHOOK_SECRET` and reject the request when the secret is missing or the signature is bad.
+- **Alchemy webhooks.** `/api/webhooks/alchemy` verifies `x-alchemy-signature` with `ALCHEMY_WEBHOOK_SECRET`. `/api/webhook/base` verifies it with `BASE_WEBHOOK_SECRET`. Each route rejects the request when its secret is missing or the signature is bad.
 
 ---
 
@@ -230,10 +230,13 @@ FINNHUB_API_KEY=your_finnhub_api_key
 NEXT_PUBLIC_STOCKS_ENABLED=true
 
 # Webhooks
-# Required. Copy the signing key from the Alchemy dashboard: Webhooks → open the
-# webhook → Signing Key at the top right of that webhook's detail page.
-# This is the per-webhook signing key, not the team Auth Token.
+# Required for the matching route. Copy each signing key from the Alchemy
+# dashboard: Webhooks → open that webhook → Signing Key at the top right.
+# These are per-webhook signing keys, not the team Auth Token.
+# /api/webhooks/alchemy uses ALCHEMY_WEBHOOK_SECRET.
+# /api/webhook/base uses BASE_WEBHOOK_SECRET.
 ALCHEMY_WEBHOOK_SECRET=your_alchemy_webhook_signing_key
+BASE_WEBHOOK_SECRET=your_base_webhook_signing_key
 
 # Supabase
 SUPABASE_URL=your_supabase_url
@@ -340,7 +343,7 @@ These routes exist in `app/api/`.
 | `POST` | `/api/gemini` | Chat route. Uses `GEMINI_API_KEY` when set; otherwise Cloudflare Workers AI with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` |
 | `POST` | `/api/gemini-relay` | Gemini `generateContent` relay. Needs `GEMINI_API_KEY` |
 | `POST` | `/api/webhooks/alchemy` | Alchemy webhook. Requires a valid `x-alchemy-signature` |
-| `POST` | `/api/webhook/base` | Base webhook. Requires a valid `x-alchemy-signature` |
+| `POST` | `/api/webhook/base` | Base webhook. Requires a valid `x-alchemy-signature` from `BASE_WEBHOOK_SECRET` |
 
 ---
 

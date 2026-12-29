@@ -42,11 +42,15 @@ export async function POST(req: Request) {
 
     const { error } = await supabase.from('wallet_activity').insert(rows)
     if (error) {
+      console.error('Alchemy webhook store failed', { code: error.code, message: error.message })
       return NextResponse.json({ error: 'Could not store webhook activity' }, { status: 500 })
     }
 
     return NextResponse.json({ ok: true })
-  } catch {
+  } catch (error) {
+    console.error('Alchemy webhook processing failed', {
+      message: error instanceof Error ? error.message : 'unknown',
+    })
     return NextResponse.json({ error: 'Webhook processing failed' }, { status: 500 })
   }
 }
