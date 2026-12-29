@@ -1,13 +1,14 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { FREE_FEE_PCT, getFeeTier } from '@/lib/feeTier';
-import { getUsdValue } from '@/lib/priceFeed';
+import { NextRequest, NextResponse } from 'next/server'
+import { FREE_FEE_PCT, getFeeTier } from '@/lib/feeTier'
+import { getUsdValue } from '@/lib/priceFeed'
+import { clampSlippage, fromBaseUnits, toBaseUnits, tradeRateLimited } from '@/lib/tradeRateLimit'
 
-const LIFI = 'https://li.quest/v1';
-const CHAINS: Record<string, number> = { ETH: 1, ARB: 42161, OP: 10, BASE: 8453, BNB: 56, POL: 137, MATIC: 137 };
-const NATIVE = '0x0000000000000000000000000000000000000000';
-// LI.FI requires fromAddress even for quotes. Used only for read-only preview quotes.
-const PREVIEW_FROM_ADDRESS = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
-const EVM_ADDRESS = /^0x[a-fA-F0-9]{40}$/;
+const LIFI = 'https://li.quest/v1'
+const CHAINS: Record<string, number> = { ETH: 1, ARB: 42161, OP: 10, BASE: 8453, BNB: 56, POL: 137, MATIC: 137 }
+const CHAIN_LABELS: Record<number, string> = { 1: 'Ethereum', 42161: 'Arbitrum', 10: 'OP Mainnet', 8453: 'Base', 56: 'BNB Chain', 137: 'Polygon' }
+const NATIVE = '0x0000000000000000000000000000000000000000'
+const PREVIEW_FROM_ADDRESS = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045'
+const EVM_ADDRESS = /^0x[a-fA-F0-9]{40}$/
 
 const TOKENS: Record<string, Record<string, string>> = {
   USDC: {
@@ -26,51 +27,83 @@ const TOKENS: Record<string, Record<string, string>> = {
     '8453': '0xfde4c96c8593536e31f229ea8f37b2ada2699bb2',
     '42161': '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9',
   },
-};
+}
 
 function isEvmAddress(value: unknown): value is string {
-  return typeof value === 'string' && EVM_ADDRESS.test(value);
+  return typeof value === 'string' && EVM_ADDRESS.test(value)
 }
 
 function tokenDecimals(sym: string, chainId: number): number {
-  if (sym === 'USDC' || sym === 'USDT') return chainId === 56 ? 18 : 6;
-  return 18;
+  if (sym === 'USDC' || sym === 'USDT') return chainId === 56 ? 18 : 6
+  return 18
 }
 
 function getAddr(sym: string, chainId: number): string | null {
-  if (sym === 'USDC' || sym === 'USDT') return TOKENS[sym]?.[String(chainId)] || null;
-  return NATIVE;
+  if (sym === 'ETH' || sym === 'BNB' || sym === 'POL' || sym === 'MATIC') return NATIVE
+  if (sym === 'USDC' || sym === 'USDT') return TOKENS[sym]?.[String(chainId)] || null
+  return null
+}
+
+function lifiHeaders(): HeadersInit {
+  const key = process.env.LIFI_API_KEY?.trim()
+  return key ? { 'x-lifi-api-key': key } : {}
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const { action, fromChain, toChain, fromToken, toToken, amount, fromAddress } = await req.json();
+    if (tradeRateLimited(req)) return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
+    const body = await req.json()
+    const { action, fromChain, toChain, fromToken, toToken, amount, fromAddress, slippage, txHash } = body
+
+    if (action === 'status') {
+      if (!txHash || !fromChain) return NextResponse.json({ error: 'Missing status params' }, { status: 400 })
+      const fromId = CHAINS[fromChain]
+      const toId = toChain ? CHAINS[toChain] : undefined
+      if (!fromId) return NextResponse.json({ error: 'Unsupported chain' }, { status: 400 })
+      const params = new URLSearchParams({ txHash, fromChain: String(fromId) })
+      if (toId) params.set('toChain', String(toId))
+      const res = await fetch(`${LIFI}/status?${params}`, { headers: lifiHeaders() })
+      const data = await res.json().catch(() => ({}))
+      if (res.status === 404) {
+        return NextResponse.json({ success: true, status: 'NOT_FOUND', message: 'Bridge status is not available yet' })
+      }
+      if (!res.ok) return NextResponse.json({ error: data.message || 'Bridge status failed' }, { status: 400 })
+      return NextResponse.json({
+        success: true,
+        status: data.status || 'PENDING',
+        substatus: data.substatus || null,
+        message: data.substatusMessage || null,
+        receivingTxHash: data.receiving?.txHash || null,
+        explorerLink: data.lifiExplorerLink || null,
+      })
+    }
+
     if (!fromChain || !toChain || !fromToken || !toToken || !amount) {
-      return NextResponse.json({ error: 'Missing params' }, { status: 400 });
+      return NextResponse.json({ error: 'Missing params' }, { status: 400 })
     }
 
-    const fromId = CHAINS[fromChain], toId = CHAINS[toChain];
-    if (!fromId || !toId) return NextResponse.json({ error: 'Unsupported chain' }, { status: 400 });
-    if (fromId === toId) return NextResponse.json({ error: 'Choose two different chains' }, { status: 400 });
+    const fromId = CHAINS[fromChain], toId = CHAINS[toChain]
+    if (!fromId || !toId) return NextResponse.json({ error: 'Unsupported chain' }, { status: 400 })
+    if (fromId === toId) return NextResponse.json({ error: 'Choose two different chains' }, { status: 400 })
 
-    const parsedAmount = parseFloat(amount);
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      return NextResponse.json({ error: 'Invalid amount' }, { status: 400 });
-    }
-
-    const fromTokenAddr = getAddr(fromToken, fromId);
-    const toTokenAddr = getAddr(toToken, toId);
+    const fromTokenAddr = getAddr(fromToken, fromId)
+    const toTokenAddr = getAddr(toToken, toId)
     if (!fromTokenAddr || !toTokenAddr) {
-      return NextResponse.json({ error: `Token ${!fromTokenAddr ? fromToken : toToken} is not supported on this chain` }, { status: 400 });
+      return NextResponse.json({ error: `Token ${!fromTokenAddr ? fromToken : toToken} is not supported on this chain` }, { status: 400 })
     }
 
-    const connectedAddress = isEvmAddress(fromAddress) ? fromAddress : null;
+    const decimalsIn = tokenDecimals(fromToken, fromId)
+    const decimalsOut = tokenDecimals(toToken, toId)
+    let amtWei = ''
+    try { amtWei = toBaseUnits(String(amount), decimalsIn) } catch { return NextResponse.json({ error: 'Invalid amount' }, { status: 400 }) }
+
+    const connectedAddress = isEvmAddress(fromAddress) ? fromAddress : null
     if (action === 'execute' && !connectedAddress) {
-      return NextResponse.json({ error: 'Connect a wallet to execute this bridge' }, { status: 400 });
+      return NextResponse.json({ error: 'Connect a wallet to execute this bridge' }, { status: 400 })
     }
-    const quoteFromAddress = connectedAddress || PREVIEW_FROM_ADDRESS;
+    const quoteFromAddress = connectedAddress || PREVIEW_FROM_ADDRESS
+    const slip = clampSlippage(slippage)
 
-    const amtWei = BigInt(Math.floor(parsedAmount * 10 ** tokenDecimals(fromToken, fromId))).toString();
     const params = new URLSearchParams({
       fromChain: String(fromId),
       toChain: String(toId),
@@ -79,39 +112,50 @@ export async function POST(req: NextRequest) {
       fromAmount: amtWei,
       fromAddress: quoteFromAddress,
       toAddress: quoteFromAddress,
-    });
-    const res = await fetch(`${LIFI}/quote?${params}`);
-    const data = await res.json().catch(() => ({}));
+      slippage: String(slip / 100),
+    })
+    const res = await fetch(`${LIFI}/quote?${params}`, { headers: lifiHeaders() })
+    const data = await res.json().catch(() => ({}))
     if (!res.ok || (data.message && !data.estimate) || !data.estimate?.toAmount) {
-      return NextResponse.json({ error: data.message || 'Bridge quote failed' }, { status: 400 });
+      return NextResponse.json({ error: data.message || 'Bridge quote failed' }, { status: 400 })
     }
 
-    const toAmount = (Number(data.estimate.toAmount) / 10 ** tokenDecimals(toToken, toId)).toFixed(6);
-    const lifiFees = (data.estimate.feeCosts || []).reduce((s: number, f: { amountUSD?: string }) => s + parseFloat(f.amountUSD || '0'), 0);
+    const toAmount = fromBaseUnits(String(data.estimate.toAmount), decimalsOut)
+    const toAmountMin = fromBaseUnits(String(data.estimate.toAmountMin || data.estimate.toAmount), decimalsOut)
+    const lifiFees = (data.estimate.feeCosts || []).reduce((s: number, f: { amountUSD?: string }) => s + parseFloat(f.amountUSD || '0'), 0)
 
-    const stableSymbols = ['USDC', 'USDT'];
-    const usdValue = stableSymbols.includes(fromToken) ? parsedAmount : await getUsdValue(fromToken, amount);
-    let feePercent = FREE_FEE_PCT, isPremium = false;
+    const stableSymbols = ['USDC', 'USDT']
+    const usdValue = stableSymbols.includes(fromToken) ? Number(amount) : await getUsdValue(fromToken, amount)
+    let feePercent = FREE_FEE_PCT, isPremium = false
     try {
-      ({ feePercent, isPremium } = await getFeeTier(connectedAddress, usdValue));
+      ({ feePercent, isPremium } = await getFeeTier(connectedAddress, usdValue))
     } catch {}
-    const platformFeeAmount = parsedAmount * (feePercent / 100);
-    const bridgeTool = data.toolDetails?.name || data.tool || 'LI.FI';
+    const platformFeeAmount = Number(amount) * (feePercent / 100)
+    const bridgeTool = data.toolDetails?.name || data.tool || 'LI.FI'
+    const native = fromTokenAddr === NATIVE
 
     return NextResponse.json({
       success: true,
       quote: {
-        fromChain, toChain, fromToken, toToken, amount, toAmount,
+        fromChain, toChain, fromToken, toToken, amount, toAmount, toAmountMin,
         estimatedTime: `${Math.ceil((data.estimate.executionDuration || 60) / 60)} min`,
         feesUsd: lifiFees.toFixed(2),
         bridge: bridgeTool,
         route: `${fromChain}(${fromToken}) → LiFi → ${toChain}(${toToken})`,
         preview: !connectedAddress,
+        slippage: slip,
+        chainId: fromId,
+        network: CHAIN_LABELS[fromId] || fromChain,
+        quotedAt: Date.now(),
+        fromAmountWei: amtWei,
+        tokenAddress: fromTokenAddr,
+        approvalAddress: native ? null : (data.estimate.approvalAddress || null),
+        native,
         platformFee: { amount: platformFeeAmount.toFixed(8), feePercent, isPremium, treasury: '0x36F0C4Ce3ed7DbfeF2037b6275BFB3096B5e699F' },
       },
       transactionRequest: connectedAddress ? data.transactionRequest : undefined,
-    });
+    })
   } catch (e: any) {
-    return NextResponse.json({ error: e.message }, { status: 500 });
+    return NextResponse.json({ error: e.message }, { status: 500 })
   }
 }
