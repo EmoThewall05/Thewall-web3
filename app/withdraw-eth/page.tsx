@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { initAppKit } from '../context/wallet';
 import { useAppKitProvider } from '@reown/appkit/react';
+import { ensureP2pWalletSession, p2pWalletFetch } from '@/lib/p2pWalletClient';
 
 export default function WithdrawEthPage() {
   const [amount, setAmount] = useState('');
@@ -80,18 +81,15 @@ export default function WithdrawEthPage() {
     setStatus('Creating approval request...');
 
     try {
-      const res = await fetch('/api/auth/approve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'create',
-          walletAddress: fromAddress,
-          transactionType: 'withdraw_eth',
-          amount: amount,
-          token: 'ETH',
-          to: address,
-          chain: 'ETH',
-        }),
+      await ensureP2pWalletSession(fromAddress);
+      const res = await p2pWalletFetch(fromAddress, '/api/auth/approve', {
+        action: 'create',
+        walletAddress: fromAddress,
+        transactionType: 'withdraw_eth',
+        amount: amount,
+        token: 'ETH',
+        to: address,
+        chain: 'ETH',
       });
 
       const data = await res.json();
@@ -120,10 +118,9 @@ export default function WithdrawEthPage() {
     setStatus('Approving...');
 
     try {
-      const approveRes = await fetch('/api/auth/approve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'approved', txId: approvalTxId }),
+      const approveRes = await p2pWalletFetch(fromAddress, '/api/auth/approve', {
+        action: 'approved',
+        txId: approvalTxId,
       });
       const approveData = await approveRes.json();
       if (!approveData.success) {
@@ -144,10 +141,9 @@ export default function WithdrawEthPage() {
   const handleDenyApproval = async () => {
     if (approvalTxId) {
       try {
-        await fetch('/api/auth/approve', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'rejected', txId: approvalTxId }),
+        await p2pWalletFetch(fromAddress, '/api/auth/approve', {
+          action: 'rejected',
+          txId: approvalTxId,
         });
       } catch (error) {
         console.error(error);
@@ -208,14 +204,10 @@ export default function WithdrawEthPage() {
 
       // Mark the approval as consumed now that it has actually been broadcast
       try {
-        await fetch('/api/auth/approve', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'broadcasted',
-            txId: txId,
-            txHash: receipt?.hash || txResponse.hash,
-          }),
+        await p2pWalletFetch(fromAddress, '/api/auth/approve', {
+          action: 'broadcasted',
+          txId: txId,
+          txHash: receipt?.hash || txResponse.hash,
         });
       } catch (e) {
         console.error('mark broadcasted failed (non-fatal)', e);

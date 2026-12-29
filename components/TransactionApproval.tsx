@@ -47,7 +47,7 @@ export default function TransactionApproval({
     fetch('/api/auth/approve', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ txId, action: 'create', email, amount, to }),
+      body: JSON.stringify({ txId, action: 'create', email, amount, to, walletAddress, chain: 'ETH', token: 'ETH' }),
     })
   }, [txId, email, amount, to])
 

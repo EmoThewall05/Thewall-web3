@@ -4,6 +4,11 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getFeeTier } from '@/lib/feeTier'
 import { getUsdValue } from '@/lib/priceFeed'
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
+import {
+  assertSignedTxMatchesApproval,
+  hashApprovalPayload,
+  payloadFromApprovalRow,
+} from '@/lib/approvalPayload'
 import { getChain } from '@/lib/evmChains'
 import {
   gaslessPublicStatus,
@@ -389,7 +394,7 @@ export async function POST(req: NextRequest) {
       const supabase = getSupabaseAdmin()
       const { data: approval, error: approvalErr } = await supabase
         .from('transaction_approvals')
-        .select('status, expires_at')
+        .select('status, expires_at, wallet_address, chain, recipient_address, amount, token, transaction_type, raw_tx_data')
         .eq('id', txId)
         .single()
 
@@ -397,10 +402,26 @@ export async function POST(req: NextRequest) {
       if (approval.status !== 'approved') throw new Error(`Transaction not approved (status: ${approval.status})`)
       if (new Date(approval.expires_at).getTime() < Date.now()) throw new Error('Approval expired')
 
-      const txHash = (chain === 'SOL') ? await broadcastSolTx(signedTx) : await broadcastEvmTx(chain, signedTx)
+      const payload = payloadFromApprovalRow(approval)
+      if (!payload) throw new Error('Approval payload is incomplete')
+      const payloadHash = approval.raw_tx_data?.payloadHash || await hashApprovalPayload(payload)
+      await assertSignedTxMatchesApproval({
+        signedTx,
+        chain: chain || payload.chain,
+        payload,
+        payloadHash,
+      })
 
-      // Mark approval as consumed so it can't be replayed for a second broadcast
-      await supabase.from('transaction_approvals').update({ status: 'broadcasted' }).eq('id', txId)
+      // Consume the approval before sending so it cannot be replayed.
+      const { data: consumed, error: consumeErr } = await supabase
+        .from('transaction_approvals')
+        .update({ status: 'broadcasted', responded_at: new Date().toISOString() })
+        .eq('id', txId)
+        .eq('status', 'approved')
+        .select('id')
+      if (consumeErr || !consumed?.length) throw new Error('Approval already used')
+
+      const txHash = (chain === 'SOL') ? await broadcastSolTx(signedTx) : await broadcastEvmTx(chain, signedTx)
 
       return NextResponse.json({ success: true, chain, txHash, explorerUrl: explorerFor(chain, txHash) })
     }

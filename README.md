@@ -290,7 +290,7 @@ These routes exist in `app/api/`.
 
 | Method | Path | Role |
 |---|---|---|
-| `GET` `POST` | `/api/auth/approve` | Create or read a withdraw approval |
+| `GET` `POST` | `/api/auth/approve` | Create or read a withdraw approval. Approving requires a signed session from the sending wallet. Broadcast checks the signed transaction against the approved payload hash |
 | `POST` | `/api/auth/webauthn` | WebAuthn challenge |
 | `GET` `POST` | `/api/auth/totp` | GET is closed. Enrollment requires a wallet signature. Verification accepts a 6-digit code and does not require a wallet signature; a wallet address selects that wallet's confirmed secret when one exists, otherwise the legacy shared secret is used |
 
