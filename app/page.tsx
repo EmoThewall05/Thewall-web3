@@ -427,9 +427,11 @@ export default function TheWall() {
     setBecomeLeaderLoading(true)
     setBecomeLeaderStatus('')
     try {
+      await ensureP2pWalletSession(user.address, (message) => signEmoWalletMessage(user.address, message))
       const r = await fetch('/api/copytrade/become-leader', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ wallet_address: user.address, display_name: becomeLeaderName.trim() || null }),
       })
       const d = await r.json()
@@ -463,9 +465,11 @@ export default function TheWall() {
     setFollowLoading(true)
     setFollowStatus('')
     try {
+      await ensureP2pWalletSession(user.address, (message) => signEmoWalletMessage(user.address, message))
       const r = await fetch('/api/copytrade/follow', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
           follower_address: user.address,
           leader_address: followTarget.wallet_address,

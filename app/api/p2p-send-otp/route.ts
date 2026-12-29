@@ -1,8 +1,36 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server'
+import { requireVerifiedP2pWallet, readVerifiedP2pWallet } from '@/lib/p2pWalletSession'
+import { readRateLimited } from '@/lib/readRateLimit'
+
+const otpHits = new Map<string, number[]>()
+
+function otpLimited(key: string): boolean {
+  const now = Date.now()
+  const recent = (otpHits.get(key) || []).filter((t) => now - t < 15 * 60_000)
+  if (recent.length >= 3) {
+    otpHits.set(key, recent)
+    return true
+  }
+  recent.push(now)
+  otpHits.set(key, recent)
+  return false
+}
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    if (readRateLimited(req)) return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
+    const body = await req.json()
+    const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : ''
+    const wallet = typeof body?.wallet === 'string' ? body.wallet : readVerifiedP2pWallet(req)
+    if (!email || !email.includes('@') || email.length > 120) {
+      return NextResponse.json({ error: 'Valid email required' }, { status: 400 })
+    }
+    if (!wallet || !requireVerifiedP2pWallet(req, wallet)) {
+      return NextResponse.json({ error: 'Wallet signature required' }, { status: 401 })
+    }
+    if (otpLimited(email) || otpLimited(wallet)) {
+      return NextResponse.json({ error: 'Too many codes requested. Try again later.' }, { status: 429 })
+    }
 
     const res = await fetch('https://emowall-guardian.meradivin.workers.dev/send-otp', {
       method: 'POST',
@@ -10,12 +38,12 @@ export async function POST(req: NextRequest) {
         'Content-Type': 'application/json',
         'X-Guard-Key': process.env.THEWALL_P2P_GUARD_KEY as string,
       },
-      body: JSON.stringify(body),
-    });
+      body: JSON.stringify({ email }),
+    })
 
-    const data = await res.json();
-    return NextResponse.json(data, { status: res.status });
+    const data = await res.json()
+    return NextResponse.json(data, { status: res.status })
   } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: err.message }, { status: 500 })
   }
 }

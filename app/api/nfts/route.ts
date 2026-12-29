@@ -4,6 +4,8 @@ const KEY = process.env.THEWALL_EARTH_MAIN_KEY;
 const BASE_URL = `https://eth-mainnet.g.alchemy.com/nft/v3/${KEY}/getNFTsForOwner`;
 
 export async function GET(req: NextRequest) {
+  const { readRateLimited } = await import('@/lib/readRateLimit')
+  if (readRateLimited(req)) return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
   const { searchParams } = new URL(req.url);
   const address = searchParams.get('address');
   if (!address) return NextResponse.json({ error: 'Address required' }, { status: 400 });

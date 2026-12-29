@@ -87,6 +87,8 @@ async function getBtcBalance(address: string): Promise<number> {
 }
 
 export async function GET(req: Request) {
+  const { readRateLimited } = await import('@/lib/readRateLimit')
+  if (readRateLimited(req)) return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
   try {
     const { searchParams } = new URL(req.url)
     const address    = searchParams.get('address')

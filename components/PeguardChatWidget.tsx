@@ -27,9 +27,12 @@ export default function PeguardChatWidget() {
     setLoading(true);
 
     try {
+      const { ensureP2pWalletSession } = await import('@/lib/p2pWalletClient')
+      await ensureP2pWalletSession(address)
       const res = await fetch('/api/p2p-chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ wallet_address: address, message: text }),
       });
       const data = await res.json();

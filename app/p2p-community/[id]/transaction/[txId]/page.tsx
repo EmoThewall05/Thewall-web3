@@ -74,11 +74,17 @@ export default function TransactionPage() {
   useEffect(() => {
     if (tx?.status === 'verifying' && !verifyTriggered.current) {
       verifyTriggered.current = true;
-      fetch('/api/p2p-verify', {
+      const wallet = address
+      if (!wallet) {
+        verifyTriggered.current = false
+        return
+      }
+      import('@/lib/p2pWalletClient').then(({ ensureP2pWalletSession }) => ensureP2pWalletSession(wallet)).then(() => fetch('/api/p2p-verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ transaction_id: tx.id }),
-      }).catch(() => {
+      })).catch(() => {
         // Silent fail — next poll will still show status; could retry later
         verifyTriggered.current = false;
       });
