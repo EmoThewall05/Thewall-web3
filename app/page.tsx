@@ -915,10 +915,14 @@ export default function TheWall() {
           } catch {}
         }
       } else if(sendChain==='BTC'){
-        const r=await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'prepare',chain:sendChain,to:sendTo,amount:sendAmount,from:user?.address||''})})
+        const r=await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'broadcast',chain:'BTC',to:sendTo,amount:sendAmount,from:user?.address||''})})
         const d=await r.json()
-        if(d.success){setSendSuccess(`✅ ${sendAmount} ${sendChain} → ${sendTo.slice(0,8)}...`);setSendAmount('');setSendTo('')}
-        else setSendError(d.error||'Send failed')
+        if(r.ok && d.success && typeof d.txHash==='string' && d.txHash.length>0){
+          setSendSuccess(`✅ ${sendAmount} BTC → ${sendTo.slice(0,8)}... · ${d.txHash}`)
+          setSendAmount(''); setSendTo('')
+        } else {
+          setSendError(d.error||'Bitcoin send failed. No transaction was broadcast.')
+        }
       } else {
         const fromAddr = user?.address || ''
         if(!fromAddr){ setSendError('Wallet not connected'); setSendLoading(false); return }
