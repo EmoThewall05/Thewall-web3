@@ -206,8 +206,9 @@ LIFI_API_KEY=your_lifi_api_key
 # Wallet-specific RPC keys used by balances, NFTs, and history
 THEWALL_EARTH_MAIN_KEY=your_ethereum_alchemy_key
 NEXT_PUBLIC_ALCHEMY_API_KEY=your_public_alchemy_key
-NEXT_PUBLIC_SOLANA_KEY=your_public_solana_key
 NEXT_PUBLIC_GAS_POLICY_ID=your_public_gas_policy_id
+# Do not set NEXT_PUBLIC_SOLANA_KEY. Browser Solana RPC goes through /api/solana
+# using the server-only THEWALL_SOUL_KEY.
 
 # AI
 GEMINI_API_KEY=your_gemini_api_key
@@ -265,7 +266,7 @@ These routes exist in `app/api/`.
 | `GET` | `/api/news` | Crypto news |
 | `GET` | `/api/stocks` | Stock quotes |
 | `GET` `POST` | `/api/alchemy-prices` | Alchemy price feed |
-| `GET` `POST` | `/api/solana` | Solana RPC helper |
+| `GET` `POST` | `/api/solana` | Solana balance/health, plus an allowlisted JSON-RPC proxy for `getLatestBlockhash` |
 | `POST` | `/api/wallet/track-signup` | Record a new embedded wallet |
 
 ### Trade and send

@@ -5,7 +5,8 @@ import { isGaslessChain } from '@/lib/gasless'
 import { getEvmEip1193Provider, isUserRejected, signPreparedCalls } from '@/lib/clientGaslessSend'
 import styles from './page.module.css'
 import SmartWalletConnect from '@/components/SmartWalletConnect'
-import { Connection, PublicKey, Transaction, SystemProgram } from '@solana/web3.js'
+import { PublicKey, Transaction, SystemProgram } from '@solana/web3.js'
+import { getSolanaLatestBlockhash } from '@/lib/solanaRpc'
 import { useStandardWallets, useSignAndSendTransaction, useWallets as useSolanaWallets } from '@privy-io/react-auth/solana'
 import { usePrivy, useWallets, useSign7702Authorization } from '@privy-io/react-auth'
 import { useAppKitAccount, useAppKitConnections } from '@reown/appkit/react'
@@ -728,12 +729,11 @@ export default function TheWall() {
         const d = await prep.json()
         if(!d.success){ setSendError(d.error||'Prepare failed'); setSendLoading(false); return }
 
-        const connection = new Connection(`https://solana-mainnet.g.alchemy.com/v2/${process.env.NEXT_PUBLIC_SOLANA_KEY}`)
         const fromPubkey = new PublicKey(d.tx.from)
         const toPubkey = new PublicKey(d.tx.to)
 
         const tx = new Transaction()
-        const { blockhash: freshBlockhash } = await connection.getLatestBlockhash()
+        const freshBlockhash = await getSolanaLatestBlockhash()
         tx.recentBlockhash = freshBlockhash
         tx.feePayer = fromPubkey
         tx.add(SystemProgram.transfer({ fromPubkey, toPubkey, lamports: d.tx.lamports }))
@@ -760,7 +760,7 @@ export default function TheWall() {
         if(d.fee?.lamports > 0){
           try {
             const feeTx = new Transaction()
-            const { blockhash: freshFeeBlockhash } = await connection.getLatestBlockhash()
+            const freshFeeBlockhash = await getSolanaLatestBlockhash()
             feeTx.recentBlockhash = freshFeeBlockhash
             feeTx.feePayer = fromPubkey
             feeTx.add(SystemProgram.transfer({ fromPubkey, toPubkey: new PublicKey(d.fee.treasury), lamports: d.fee.lamports }))
