@@ -26,6 +26,10 @@ export async function POST(request: NextRequest) {
   }
   try {
     const body = await request.json();
+    const symbol = typeof body?.symbol === 'string' ? body.symbol.toUpperCase() : '';
+    if (!['BTC', 'ETH', 'SOL'].includes(symbol)) {
+      return NextResponse.json({ error: 'Unsupported symbol' }, { status: 400 });
+    }
     const res = await fetch(
       `https://api.g.alchemy.com/prices/v1/${ALCHEMY_API_KEY}/tokens/historical`,
       {
