@@ -213,6 +213,12 @@ export async function POST(req: NextRequest) {
     const { action, chain, to, amount, from, signedTx, txId, serializedTransaction, preparedCalls, callId } = body
     if (!action) return NextResponse.json({ error: 'Action required' }, { status: 400 })
 
+    if (chain === 'BTC') {
+      return NextResponse.json({
+        error: 'Bitcoin send is not available. This wallet cannot sign or broadcast a Bitcoin transaction.',
+      }, { status: 400 })
+    }
+
     if (action === 'gasless-status') {
       const target = chain || 'ETH'
       return NextResponse.json({ success: true, ...gaslessPublicStatus(target) })
@@ -370,6 +376,7 @@ export async function POST(req: NextRequest) {
     // Generic EVM prepare — works for ETH, ARB, OP, BASE, MATIC, and every chain in evmChains.ts
     if (action === 'prepare' && chain !== 'SOL') {
       const chainCfg = getChain(chain)
+      if (!chainCfg) return NextResponse.json({ error: 'Unsupported chain' }, { status: 400 })
       const network = chainCfg?.alchemyNetwork || 'eth-mainnet'
       const symbol = chainCfg?.symbol || 'ETH'
       const alchemyKey = process.env.ALCHEMY_API_KEY
