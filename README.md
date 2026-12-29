@@ -43,7 +43,7 @@ Built on phone with **Termux + Acode**
 
 - **Unified send API.** `POST /api/send` prepares, sponsors, simulates, and broadcasts transfers for Solana, Bitcoin, and every configured EVM chain.
 - **Transaction simulation.** `POST /api/send` can simulate an EVM transfer. `POST /api/swap` with `action: "simulate"` asks 1inch for gas and route data before the user proceeds.
-- **Withdraw approvals.** `/withdraw`, `/withdraw-eth`, and `/approve` create and poll records through `/api/auth/approve`. TOTP uses `/api/auth/totp`. WebAuthn challenges use `/api/auth/webauthn`.
+- **Withdraw approvals.** `/withdraw`, `/withdraw-eth`, and `/approve` create and poll records through `/api/auth/approve`. TOTP uses `/api/auth/totp`.
 - **Token swap.** `POST /api/swap` quotes and simulates through the 1inch aggregator on Ethereum, Arbitrum, BNB Chain, and Base. Standard fee is **1.0%**; Premium fee is **0.3%**.
 - **Cross-chain bridge.** `POST /api/bridge` quotes through LI.FI for ETH, ARB, OP, BASE, BNB, and POL/MATIC, including estimated time, USD fees, and route. A connected wallet also receives the LI.FI `transactionRequest`.
 - **DApp shortcuts.** The dashboard links Uniswap, OpenSea, Aave, 1inch, Compound, and Raydium.
@@ -115,11 +115,10 @@ Peer-to-peer trading runs inside owner-operated communities.
 ### Safety controls
 
 - **PIN freeze.** Settings can set a 6-digit PIN and freeze the wallet. Unfreeze requires the same PIN. Freeze blocks sends from the UI immediately.
-- **WebAuthn.** `/api/auth/webauthn` issues registration and login challenges.
 - **TOTP.** `/api/auth/totp` enrolls a per-wallet authenticator secret after a signed wallet challenge, and verifies 6-digit codes. The shared `TOTP_SECRET` is never returned to the browser.
 - **Account deletion.** `/delete-account` is the public deletion page.
 - **Privacy policy.** `/privacy-policy`.
-- **Alchemy webhooks.** `/api/webhooks/alchemy` and `/api/webhook/base` receive chain activity for monitoring.
+- **Alchemy webhooks.** `/api/webhooks/alchemy` and `/api/webhook/base` verify `x-alchemy-signature` with `ALCHEMY_WEBHOOK_SECRET` and reject the request when the secret is missing or the signature is bad.
 
 ---
 
@@ -231,7 +230,10 @@ FINNHUB_API_KEY=your_finnhub_api_key
 NEXT_PUBLIC_STOCKS_ENABLED=true
 
 # Webhooks
-ALCHEMY_WEBHOOK_SECRET=your_alchemy_webhook_secret
+# Required. Copy the signing key from the Alchemy dashboard: Webhooks → open the
+# webhook → Signing Key at the top right of that webhook's detail page.
+# This is the per-webhook signing key, not the team Auth Token.
+ALCHEMY_WEBHOOK_SECRET=your_alchemy_webhook_signing_key
 
 # Supabase
 SUPABASE_URL=your_supabase_url
@@ -298,7 +300,6 @@ These routes exist in `app/api/`.
 | Method | Path | Role |
 |---|---|---|
 | `GET` `POST` | `/api/auth/approve` | Create or read a withdraw approval. Approving requires a signed session from the sending wallet. Broadcast checks the signed transaction against the approved payload hash |
-| `POST` | `/api/auth/webauthn` | WebAuthn challenge |
 | `GET` `POST` | `/api/auth/totp` | GET is closed. Enrollment requires a wallet signature. Verification accepts a 6-digit code and does not require a wallet signature; a wallet address selects that wallet's confirmed secret when one exists, otherwise the legacy shared secret is used |
 
 ### EMC, Premium, copy trade
@@ -338,8 +339,8 @@ These routes exist in `app/api/`.
 | `POST` | `/api/ai` | Emowall AI chat after a signed wallet session |
 | `POST` | `/api/gemini` | Chat route. Uses `GEMINI_API_KEY` when set; otherwise Cloudflare Workers AI with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` |
 | `POST` | `/api/gemini-relay` | Gemini `generateContent` relay. Needs `GEMINI_API_KEY` |
-| `POST` | `/api/webhooks/alchemy` | Alchemy webhook |
-| `POST` | `/api/webhook/base` | Base webhook |
+| `POST` | `/api/webhooks/alchemy` | Alchemy webhook. Requires a valid `x-alchemy-signature` |
+| `POST` | `/api/webhook/base` | Base webhook. Requires a valid `x-alchemy-signature` |
 
 ---
 
