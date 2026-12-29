@@ -9,7 +9,7 @@ import TotpEnrollCard from '@/components/TotpEnrollCard'
 import { PublicKey, Transaction, SystemProgram } from '@solana/web3.js'
 import { getSolanaLatestBlockhash } from '@/lib/solanaRpc'
 import { ensureP2pWalletSession, p2pWalletFetch } from '@/lib/p2pWalletClient'
-import { useStandardWallets, useSignAndSendTransaction, useWallets as useSolanaWallets } from '@privy-io/react-auth/solana'
+import { useSignAndSendTransaction, useSignMessage as useSolanaSignMessage, useWallets as useSolanaWallets } from '@privy-io/react-auth/solana'
 import { usePrivy, useWallets, useSign7702Authorization } from '@privy-io/react-auth'
 import { useAppKitAccount, useAppKitConnections } from '@reown/appkit/react'
 import { useRouter } from 'next/navigation'
@@ -79,9 +79,9 @@ export default function TheWall() {
   const [user, setUser]             = useState<UserWallet|null>(null)
   const userRef = useRef(user)
   useEffect(() => { userRef.current = user }, [user])
-  const solanaWallets: any[] = []; // TEMP: disabled useStandardWallets to debug 'No namespace found'
-  const solanaConnectedWallets: any[] = []; // TEMP debug
-  const signAndSendTransaction = async (..._args: any[]) => {}; // TEMP debug
+  const { wallets: solanaConnectedWallets } = useSolanaWallets()
+  const { signAndSendTransaction } = useSignAndSendTransaction()
+  const { signMessage: signSolanaMessage } = useSolanaSignMessage()
   const [prices, setPrices]         = useState<Prices>({})
   const [walletData, setWalletData] = useState<WalletData|null>(null)
   const [emoBalance, setEmoBalance] = useState(0)
@@ -295,6 +295,16 @@ export default function TheWall() {
         .join('')
       return provider.request({ method: 'personal_sign', params: [hex, address] })
     }
+    const solWallet = solanaConnectedWallets.find((wallet) => wallet.address === address) || solanaConnectedWallets[0]
+    if (solWallet) {
+      const signed = await signSolanaMessage({
+        message: new TextEncoder().encode(message),
+        wallet: solWallet,
+      })
+      let binary = ''
+      signed.signature.forEach((b) => { binary += String.fromCharCode(b) })
+      return btoa(binary)
+    }
     const solana = (window as any).solana
     if (!solana?.signMessage) throw new Error('Connect a wallet that can sign this message')
     const signed = await solana.signMessage(new TextEncoder().encode(message), 'utf8')
@@ -302,7 +312,7 @@ export default function TheWall() {
     let binary = ''
     bytes.forEach((b) => { binary += String.fromCharCode(b) })
     return btoa(binary)
-  }, [ethWallets, user?.type])
+  }, [ethWallets, user?.type, solanaConnectedWallets, signSolanaMessage])
 
   // Capture ?ref= param on load and store pending referral
   useEffect(() => {
@@ -730,22 +740,24 @@ export default function TheWall() {
     setSendLoading(true);setSendError('');setSendSuccess('')
     try {
       if(sendChain==='SOL'){
-        const solWallet = solanaConnectedWallets?.[0]
-        const fromAddr = solWallet?.address || user?.solAddress || ''
+        const solWallet = solanaConnectedWallets.find((wallet) => wallet.address === user?.solAddress) || solanaConnectedWallets?.[0]
+        const fromAddr = solWallet?.address || ''
         if(!solWallet || !fromAddr){ setSendError('Solana wallet not connected'); setSendLoading(false); return }
 
         const prep = await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'prepare',chain:'SOL',to:sendTo,amount:sendAmount,from:fromAddr})})
         const d = await prep.json()
         if(!d.success){ setSendError(d.error||'Prepare failed'); setSendLoading(false); return }
+        const lamports = d.tx?.lamports
+        if(!Number.isInteger(lamports) || lamports <= 0){ setSendError('Prepare returned invalid lamports'); setSendLoading(false); return }
 
-        const fromPubkey = new PublicKey(d.tx.from)
-        const toPubkey = new PublicKey(d.tx.to)
+        const fromPubkey = new PublicKey(fromAddr)
+        const toPubkey = new PublicKey(sendTo)
 
         const tx = new Transaction()
         const freshBlockhash = await getSolanaLatestBlockhash()
         tx.recentBlockhash = freshBlockhash
         tx.feePayer = fromPubkey
-        tx.add(SystemProgram.transfer({ fromPubkey, toPubkey, lamports: d.tx.lamports }))
+        tx.add(SystemProgram.transfer({ fromPubkey, toPubkey, lamports }))
 
         const unsignedTxB64 = Buffer.from(tx.serialize({ requireAllSignatures: false, verifySignatures: false })).toString('base64')
         const sponsorRes = await p2pWalletFetch(fromAddr, '/api/send', {action:'sponsor',chain:'SOL',from:fromAddr,serializedTransaction:unsignedTxB64}, (message) => signEmoWalletMessage(fromAddr, message))
@@ -753,11 +765,11 @@ export default function TheWall() {
         let usedGasless = false
         if(sponsorData.success && sponsorData.serializedTransaction){
           const sponsoredTxBytes = new Uint8Array(Buffer.from(sponsorData.serializedTransaction, 'base64'))
-          await signAndSendTransaction({ transaction: sponsoredTxBytes, wallet: solWallet, chain: 'solana:mainnet' as any })
+          await signAndSendTransaction({ transaction: sponsoredTxBytes, wallet: solWallet, chain: 'solana:mainnet' })
           usedGasless = true
         } else if(sponsorData.fallback){
           const userPaidBytes = new Uint8Array(Buffer.from(unsignedTxB64, 'base64'))
-          await signAndSendTransaction({ transaction: userPaidBytes, wallet: solWallet, chain: 'solana:mainnet' as any })
+          await signAndSendTransaction({ transaction: userPaidBytes, wallet: solWallet, chain: 'solana:mainnet' })
           setSendGaslessAvailable(false)
           setSendGasNote('Network fee · sponsorship unavailable, wallet pays gas')
         } else {
@@ -778,10 +790,10 @@ export default function TheWall() {
             const feeSponsorData = await feeSponsorRes.json()
             if(feeSponsorData.success){
               const sponsoredFeeTxBytes = new Uint8Array(Buffer.from(feeSponsorData.serializedTransaction, 'base64'))
-              await signAndSendTransaction({ transaction: sponsoredFeeTxBytes, wallet: solWallet, chain: 'solana:mainnet' as any })
+              await signAndSendTransaction({ transaction: sponsoredFeeTxBytes, wallet: solWallet, chain: 'solana:mainnet' })
             } else if(feeSponsorData.fallback){
               const userPaidFeeBytes = new Uint8Array(Buffer.from(unsignedFeeTxB64, 'base64'))
-              await signAndSendTransaction({ transaction: userPaidFeeBytes, wallet: solWallet, chain: 'solana:mainnet' as any })
+              await signAndSendTransaction({ transaction: userPaidFeeBytes, wallet: solWallet, chain: 'solana:mainnet' })
             }
           } catch {}
         }

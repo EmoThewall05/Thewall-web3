@@ -78,6 +78,16 @@ function evmRpcCandidates(chain: string): string[] {
   return urls
 }
 
+function solAmountToLamports(amount: unknown): number {
+  const raw = String(amount ?? '').trim()
+  if (!/^\d+(\.\d+)?$/.test(raw)) throw new Error('Invalid amount')
+  const [whole, fraction = ''] = raw.split('.')
+  if (fraction.length > 9) throw new Error('Invalid amount')
+  const lamports = Number(whole) * 1_000_000_000 + Number((fraction + '000000000').slice(0, 9))
+  if (!Number.isSafeInteger(lamports) || lamports <= 0) throw new Error('Invalid amount')
+  return lamports
+}
+
 function amountToWeiHex(amount: string): string {
   const parsed = Number(amount)
   if (!Number.isFinite(parsed) || parsed < 0) throw new Error('Invalid amount')
@@ -214,13 +224,13 @@ export async function POST(req: NextRequest) {
       const blockhashRes = await fetch(rpcUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getLatestBlockhash', params: [{ commitment: 'finalized' }] }) })
       const blockhashData = await blockhashRes.json()
       const blockhash = blockhashData.result?.value?.blockhash
-      const lamports = Math.floor(parseFloat(amount) * 1e9)
+      const lamports = solAmountToLamports(amount)
       const usdValue = await getUsdValue('SOL', amount)
       const { feePercent, isPremium } = await getFeeTier(from, usdValue)
       const feeLamports = Math.floor(lamports * (feePercent / 100))
       return NextResponse.json({
         success: true, action: 'prepare', chain: 'SOL',
-        tx: { from, to, amount, blockhash },
+        tx: { from, to, amount, lamports, blockhash },
         fee: { lamports: feeLamports, amount: (feeLamports / 1e9).toFixed(8), treasury: 'HkQNve2SA7jwvrRUrAty4EnpYo4VHzPb1pBVq2FdGTQo', feePercent, isPremium, note: 'Send this as a second transaction after the main transfer confirms' },
         gasless: gaslessPublicStatus('SOL'),
       })

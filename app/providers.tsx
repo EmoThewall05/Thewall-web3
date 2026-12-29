@@ -2,6 +2,7 @@
 
 import dynamic from 'next/dynamic'
 import type { ReactNode } from 'react'
+import { createSolanaRpc, createSolanaRpcSubscriptions } from '@solana/kit'
 
 const PrivyProvider = dynamic(
   () => import('@privy-io/react-auth').then((mod) => mod.PrivyProvider),
@@ -17,6 +18,14 @@ export default function Providers({ children }: { children: ReactNode }) {
         appearance: {
           theme: 'dark',
           accentColor: '#00e5ff',
+        },
+        solana: {
+          rpcs: {
+            'solana:mainnet': {
+              rpc: createSolanaRpc('https://api.mainnet-beta.solana.com'),
+              rpcSubscriptions: createSolanaRpcSubscriptions('wss://api.mainnet-beta.solana.com'),
+            },
+          },
         },
         embeddedWallets: {
           ethereum: {
