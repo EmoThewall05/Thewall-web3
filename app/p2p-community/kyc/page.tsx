@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAppKitAccount } from '@reown/appkit/react';
 import { getSupabaseBrowser } from '@/lib/supabase';
+import { p2pWalletFetch } from '@/lib/p2pWalletClient';
 import {
   P2P_KYC_BUCKET,
   P2P_KYC_MAX_BYTES,
@@ -34,11 +35,14 @@ export default function OwnerKycPage() {
         setChecking(false);
         return;
       }
-      const { data } = await (supabase.rpc as any)('get_owner_kyc_status', {
-        p_wallet_address: address,
-      });
-      if (data && data.length > 0) {
-        setExistingStatus(data[0].status);
+      try {
+        const res = await p2pWalletFetch(address, '/api/p2p-kyc/status', {});
+        const data = await res.json();
+        if (res.ok && data.status) {
+          setExistingStatus(data.status);
+        }
+      } catch {
+        // Keep the existing KYC form available if the status check fails.
       }
       setChecking(false);
     };
@@ -56,16 +60,11 @@ export default function OwnerKycPage() {
       throw new Error('Each KYC image must be 5 MB or smaller');
     }
 
-    const signedRes = await fetch('/api/p2p-kyc/upload-url', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        wallet_address: address,
-        kind,
-        content_type: mimeType,
-        file_size: file.size,
-        file_name: file.name,
-      }),
+    const signedRes = await p2pWalletFetch(address, '/api/p2p-kyc/upload-url', {
+      kind,
+      content_type: mimeType,
+      file_size: file.size,
+      file_name: file.name,
     });
     const signed = await signedRes.json();
     if (!signedRes.ok) throw new Error(signed.error || 'Failed to start KYC upload');
@@ -75,13 +74,8 @@ export default function OwnerKycPage() {
       .uploadToSignedUrl(signed.path, signed.token, file, { contentType: mimeType });
     if (uploadError) throw uploadError;
 
-    const completeRes = await fetch('/api/p2p-kyc/complete', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        wallet_address: address,
-        path: signed.path,
-      }),
+    const completeRes = await p2pWalletFetch(address, '/api/p2p-kyc/complete', {
+      path: signed.path,
     });
     const complete = await completeRes.json();
     if (!completeRes.ok) throw new Error(complete.error || 'KYC upload verification failed');
@@ -101,15 +95,15 @@ export default function OwnerKycPage() {
       const idDocUrl = await uploadFile(idFile, 'id');
       const selfieUrl = await uploadFile(selfieFile, 'selfie');
 
-      const { error: rpcError } = await (supabase.rpc as any)('submit_owner_kyc', {
-        p_wallet_address: address,
-        p_full_name: fullName.trim(),
-        p_id_type: idType,
-        p_id_number: idNumber.trim(),
-        p_id_document_url: idDocUrl,
-        p_selfie_url: selfieUrl,
+      const submitRes = await p2pWalletFetch(address, '/api/p2p-kyc/submit', {
+        full_name: fullName.trim(),
+        id_type: idType,
+        id_number: idNumber.trim(),
+        id_document_url: idDocUrl,
+        selfie_url: selfieUrl,
       });
-      if (rpcError) throw rpcError;
+      const submitData = await submitRes.json();
+      if (!submitRes.ok) throw new Error(submitData.error || 'KYC submission failed');
 
       setExistingStatus('pending');
       setDone(true);

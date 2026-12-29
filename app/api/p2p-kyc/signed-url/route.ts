@@ -5,17 +5,17 @@ import {
   P2P_KYC_SIGNED_READ_TTL_SECONDS,
   extractKycObjectPath,
   kycPathBelongsToWallet,
-  normalizeWalletAddress,
 } from '@/lib/p2pKycDocuments'
+import { requireVerifiedP2pWallet } from '@/lib/p2pWalletSession'
 
 export const runtime = 'nodejs'
 
 export async function POST(request: Request) {
   try {
     const body = await request.json()
-    const walletAddress = normalizeWalletAddress(body?.wallet_address)
+    const walletAddress = requireVerifiedP2pWallet(request, body?.wallet_address)
     if (!walletAddress) {
-      return NextResponse.json({ error: 'A valid wallet address is required' }, { status: 400 })
+      return NextResponse.json({ error: 'Wallet signature required' }, { status: 401 })
     }
 
     const storedValues = Array.isArray(body?.paths)
