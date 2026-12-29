@@ -5,6 +5,10 @@ import {
   insertWalletEmoCoins,
   updateWalletEmoCoins,
 } from '@/lib/walletEmoCoins'
+import { claimedEmoWallet, clientIp, rateLimited, requireEmoWalletSession } from '@/lib/emocoinAuth'
+
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const PREMIUM_COOLDOWN_MS = 6 * 60 * 60 * 1000
@@ -12,6 +16,7 @@ const REFERRER_BONUS = 50
 const REFERRED_BONUS = 20
 const FREE_CLAIM_AMOUNT = 10
 const PREMIUM_CLAIM_AMOUNT = 10
+const CLAIM_WINDOW_MS = 15 * 60 * 1000
 
 async function creditWallet(wallet: string, amount: number) {
   const row = await getWalletEmoCoins(wallet)
@@ -52,10 +57,15 @@ function isPremiumActive(row: { is_premium?: boolean | null; premium_expires_at?
   return new Date(row.premium_expires_at).getTime() > Date.now()
 }
 
+function unauthorized() {
+  return NextResponse.json({ error: 'Wallet signature required' }, { status: 401 })
+}
+
 export async function GET(req: NextRequest) {
   const address = req.nextUrl.searchParams.get('address')
   if (!address) return NextResponse.json({ error: 'address required' }, { status: 400 })
-  const wallet = address.toLowerCase()
+  const wallet = requireEmoWalletSession(req, address)
+  if (!wallet) return unauthorized()
 
   const row = await getWalletEmoCoins(wallet)
 
@@ -78,9 +88,16 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const { address } = await req.json()
-  if (!address) return NextResponse.json({ error: 'address required' }, { status: 400 })
-  const wallet = address.toLowerCase()
+  const body = await req.json()
+  const claimed = claimedEmoWallet(body || {})
+  if (!claimed) return NextResponse.json({ error: 'address required' }, { status: 400 })
+  const wallet = requireEmoWalletSession(req, claimed)
+  if (!wallet) return unauthorized()
+
+  const ip = clientIp(req)
+  if (rateLimited(`claim:ip:${ip}`, 8, CLAIM_WINDOW_MS) || rateLimited(`claim:wallet:${wallet}`, 4, CLAIM_WINDOW_MS)) {
+    return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
+  }
 
   const row = await getWalletEmoCoins(wallet)
   const now = new Date()
