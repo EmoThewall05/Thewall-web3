@@ -1,4 +1,4 @@
-import type { Metadata } from 'next'
+import type { Metadata, Viewport } from 'next'
 import type { ReactNode } from 'react'
 import './globals.css'
 
@@ -13,13 +13,16 @@ export const metadata: Metadata = {
   title: '⬡ THE WALL',
   description: '38-Chain Gasless Web3 Wallet — No Seed Phrase • Emowall AI Guardian',
   manifest: '/manifest.json',
-  themeColor: '#FF5500',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
     title: 'TheWall',
   },
-  icons: { icon: '/icon-192.png', apple: '/icon-192.png' },
+  icons: { icon: '/favicon.ico', apple: '/icon-192.png' },
+}
+
+export const viewport: Viewport = {
+  themeColor: '#FF5500',
 }
 
 export default function RootLayout({ children }: { children: ReactNode }) {
