@@ -32,7 +32,13 @@ function readAppSessionWallet(request: Request): string | null {
 }
 
 export function readAiProxyWallet(request: Request): string | null {
-  return readVerifiedP2pWallet(request) || readAppSessionWallet(request)
+  try {
+    const p2pWallet = readVerifiedP2pWallet(request)
+    if (p2pWallet) return p2pWallet
+  } catch {
+    // A malformed P2P cookie is an invalid session, not a hard failure.
+  }
+  return readAppSessionWallet(request)
 }
 
 function sweep(now: number) {
@@ -45,7 +51,7 @@ function sweep(now: number) {
 
 function rateLimited(key: string, limit: number): boolean {
   const now = Date.now()
-  if (hits.size > RATE_LIMIT_MAX_KEYS) sweep(now)
+  if (hits.size >= RATE_LIMIT_MAX_KEYS) sweep(now)
   const times = (hits.get(key) || []).filter((t) => now - t < WINDOW_MS)
   if (times.length >= limit) {
     hits.set(key, times)
@@ -55,6 +61,32 @@ function rateLimited(key: string, limit: number): boolean {
   times.push(now)
   hits.set(key, times)
   return false
+}
+
+async function readBoundedBody(request: Request): Promise<string | null> {
+  const reader = request.body?.getReader()
+  if (!reader) return ''
+
+  const chunks: Uint8Array[] = []
+  let total = 0
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > AI_PROXY_MAX_BODY_BYTES) {
+      await reader.cancel()
+      return null
+    }
+    chunks.push(value)
+  }
+
+  const bytes = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return new TextDecoder().decode(bytes)
 }
 
 export async function readAiProxyJson(request: Request): Promise<
@@ -69,8 +101,8 @@ export async function readAiProxyJson(request: Request): Promise<
     return { ok: false, status: 413, error: 'Request body too large' }
   }
 
-  const raw = await request.text()
-  if (raw.length > AI_PROXY_MAX_BODY_BYTES) {
+  const raw = await readBoundedBody(request)
+  if (raw === null) {
     return { ok: false, status: 413, error: 'Request body too large' }
   }
 

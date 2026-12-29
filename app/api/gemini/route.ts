@@ -73,13 +73,15 @@ export async function POST(req: NextRequest) {
     }
 
     const { message, history } = parsed.body
-    const geminiReply = await replyFromGemini(message, history)
-    if (geminiReply) return NextResponse.json({ reply: geminiReply })
+    if (process.env.GEMINI_API_KEY?.trim()) {
+      const geminiReply = await replyFromGemini(message, history)
+      return NextResponse.json({ reply: geminiReply || '🦋 Listening...' })
+    }
 
     const cloudflareReply = await replyFromCloudflare(message, history)
     if (cloudflareReply) return NextResponse.json({ reply: cloudflareReply })
 
-    if (!process.env.GEMINI_API_KEY && (!process.env.CLOUDFLARE_ACCOUNT_ID || !process.env.CLOUDFLARE_API_TOKEN)) {
+    if (!process.env.CLOUDFLARE_ACCOUNT_ID || !process.env.CLOUDFLARE_API_TOKEN) {
       return NextResponse.json({ reply: '🦋 Missing Gemini or Cloudflare config' })
     }
 

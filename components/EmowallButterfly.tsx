@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAppKitAccount } from '@reown/appkit/react'
 import { p2pWalletFetch } from '@/lib/p2pWalletClient'
+import { fitAiChatHistory } from '@/lib/aiChatRequest'
 
 type BfState = 'idle' | 'chat' | 'alert' | 'held'
 
@@ -226,14 +227,22 @@ export default function EmowallButterfly() {
         setMsgs(p=>[...p.slice(0,-1),{role:'ai',text:'🦋 Please connect your wallet first — tap Sign Up / Login to chat with me!'}])
         return
       }
+      const history=fitAiChatHistory(chatHistory.current, val, address)
+      if (!history) {
+        setMsgs(p=>[...p.slice(0,-1),{role:'ai',text:'🦋 That message is too long. Try a shorter one.'}])
+        return
+      }
+      chatHistory.current=history
       const res=await p2pWalletFetch(address, '/api/ai', {
         message: val,
-        history: chatHistory.current
+        history
       })
       const data=await res.json()
       const reply=data?.reply||'🦋 Ask me about your wallet!'
-      chatHistory.current.push({role:'user',content:val})
-      chatHistory.current.push({role:'model',content:reply})
+      if (res.ok) {
+        chatHistory.current.push({role:'user',content:val})
+        chatHistory.current.push({role:'model',content:reply})
+      }
       setMsgs(p=>[...p.slice(0,-1),{role:'ai',text:reply}])
     } catch {
       setMsgs(p=>[...p.slice(0,-1),{role:'ai',text:'🦋 Ask me about ETH, SOL, BTC, security or swaps!'}])
