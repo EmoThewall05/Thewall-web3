@@ -1,13 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getWalletEmoCoins, updateWalletEmoCoins } from '@/lib/walletEmoCoins'
+import { claimedEmoWallet, requireEmoWalletSession } from '@/lib/emocoinAuth'
+
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
 
 const PREMIUM_COST = 500
 const PREMIUM_DURATION_MS = 30 * 24 * 60 * 60 * 1000
 
+function unauthorized() {
+  return NextResponse.json({ error: 'Wallet signature required' }, { status: 401 })
+}
+
 export async function POST(req: NextRequest) {
-  const { address } = await req.json()
-  if (!address) return NextResponse.json({ error: 'address required' }, { status: 400 })
-  const wallet = address.toLowerCase()
+  const body = await req.json()
+  const claimed = claimedEmoWallet(body || {})
+  if (!claimed) return NextResponse.json({ error: 'address required' }, { status: 400 })
+  const wallet = requireEmoWalletSession(req, claimed)
+  if (!wallet) return unauthorized()
 
   const row = await getWalletEmoCoins(wallet)
 
@@ -45,7 +55,8 @@ export async function POST(req: NextRequest) {
 export async function GET(req: NextRequest) {
   const address = req.nextUrl.searchParams.get('address')
   if (!address) return NextResponse.json({ error: 'address required' }, { status: 400 })
-  const wallet = address.toLowerCase()
+  const wallet = requireEmoWalletSession(req, address)
+  if (!wallet) return unauthorized()
 
   const row = await getWalletEmoCoins(wallet)
 

@@ -5,15 +5,26 @@ import {
   insertWalletEmoCoins,
   updateWalletEmoCoins,
 } from '@/lib/walletEmoCoins';
+import { requireEmoWalletSession } from '@/lib/emocoinAuth';
+import { normalizeP2pWallet } from '@/lib/p2pWalletChallenge';
+
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
 
 export async function POST(req: NextRequest) {
   try {
-    const { referrerAddress, referredAddress } = await req.json();
+    const body = await req.json();
+    const referrerAddress = body?.referrerAddress;
+    const referredAddress = body?.referredAddress ?? body?.wallet_address;
     if (!referrerAddress || !referredAddress) return NextResponse.json({ error: 'Missing addresses' }, { status: 400 });
-    if (referrerAddress.toLowerCase() === referredAddress.toLowerCase()) return NextResponse.json({ error: 'Cannot refer yourself' }, { status: 400 });
 
-    const referrer = referrerAddress.toLowerCase();
-    const referred = referredAddress.toLowerCase();
+    const referred = requireEmoWalletSession(req, referredAddress);
+    if (!referred) return NextResponse.json({ error: 'Wallet signature required' }, { status: 401 });
+
+    const referrer = normalizeP2pWallet(referrerAddress);
+    if (!referrer) return NextResponse.json({ error: 'Missing addresses' }, { status: 400 });
+    if (referrer === referred) return NextResponse.json({ error: 'Cannot refer yourself' }, { status: 400 });
+
     const supabase = getSupabaseAdmin();
 
     const { data: existingRows, error: existingError } = await supabase
@@ -36,6 +47,7 @@ export async function POST(req: NextRequest) {
       throw new Error(insertError.message || 'Failed to insert referral');
     }
 
+    // Credit only after the referred wallet has proved control with a signed session.
     if (referrerRow) {
       await updateWalletEmoCoins(referrer, { balance: (referrerRow.balance || 0) + referrerBonus });
     } else {

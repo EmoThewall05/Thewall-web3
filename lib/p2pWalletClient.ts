@@ -34,7 +34,10 @@ async function walletPost(body: Record<string, unknown>) {
 let sessionInFlight: Promise<void> | null = null
 let sessionInFlightKey = ''
 
-export async function ensureP2pWalletSession(wallet: string): Promise<void> {
+export async function ensureP2pWalletSession(
+  wallet: string,
+  signMessage?: (message: string) => Promise<string>,
+): Promise<void> {
   if (sessionInFlight && sessionInFlightKey === wallet) {
     await sessionInFlight
     return
@@ -53,7 +56,9 @@ export async function ensureP2pWalletSession(wallet: string): Promise<void> {
       throw new Error(challenge.data.error || 'Could not start wallet verification')
     }
 
-    const signature = await signWalletMessage(wallet, challenge.data.message)
+    const signature = signMessage
+      ? await signMessage(challenge.data.message)
+      : await signWalletMessage(wallet, challenge.data.message)
     const session = await walletPost({
       type: 'session',
       wallet,
@@ -73,8 +78,13 @@ export async function ensureP2pWalletSession(wallet: string): Promise<void> {
   }
 }
 
-export async function p2pWalletFetch(wallet: string, url: string, body: Record<string, unknown>) {
-  await ensureP2pWalletSession(wallet)
+export async function p2pWalletFetch(
+  wallet: string,
+  url: string,
+  body: Record<string, unknown>,
+  signMessage?: (message: string) => Promise<string>,
+) {
+  await ensureP2pWalletSession(wallet, signMessage)
   const send = () => fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -84,7 +94,7 @@ export async function p2pWalletFetch(wallet: string, url: string, body: Record<s
 
   const first = await send()
   if (first.status === 401) {
-    await ensureP2pWalletSession(wallet)
+    await ensureP2pWalletSession(wallet, signMessage)
     return send()
   }
   return first

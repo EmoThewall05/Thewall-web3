@@ -298,9 +298,9 @@ These routes exist in `app/api/`.
 
 | Method | Path | Role |
 |---|---|---|
-| `GET` `POST` | `/api/emocoin/claim` | Read or claim EMC |
-| `GET` `POST` | `/api/emocoin/premium` | Read Premium status or buy with EMC |
-| `POST` | `/api/referral/apply` | Apply a referral |
+| `GET` `POST` | `/api/emocoin/claim` | Read or claim EMC after a signed wallet session. Claims are rate-limited per wallet and per IP |
+| `GET` `POST` | `/api/emocoin/premium` | Read Premium status or buy with EMC after a signed wallet session |
+| `POST` | `/api/referral/apply` | Apply a referral after the referred wallet signs. Bonuses are credited only then |
 | `GET` | `/api/copytrade/leaders` | List leaders |
 | `POST` | `/api/copytrade/become-leader` | Register as leader |
 | `POST` | `/api/copytrade/follow` | Follow a leader |

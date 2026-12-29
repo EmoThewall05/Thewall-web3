@@ -8,6 +8,7 @@ import SmartWalletConnect from '@/components/SmartWalletConnect'
 import TotpEnrollCard from '@/components/TotpEnrollCard'
 import { PublicKey, Transaction, SystemProgram } from '@solana/web3.js'
 import { getSolanaLatestBlockhash } from '@/lib/solanaRpc'
+import { ensureP2pWalletSession, p2pWalletFetch } from '@/lib/p2pWalletClient'
 import { useStandardWallets, useSignAndSendTransaction, useWallets as useSolanaWallets } from '@privy-io/react-auth/solana'
 import { usePrivy, useWallets, useSign7702Authorization } from '@privy-io/react-auth'
 import { useAppKitAccount, useAppKitConnections } from '@reown/appkit/react'
@@ -282,6 +283,27 @@ export default function TheWall() {
     return () => { cancelled = true }
   }, [sendChain])
 
+  const signEmoWalletMessage = useCallback(async (address: string, message: string) => {
+    if (address.startsWith('0x')) {
+      const privyWallet = ethWallets.find((w: any) => w.address?.toLowerCase() === address.toLowerCase()) || null
+      const provider = await getEvmEip1193Provider({
+        walletType: user?.type,
+        privyWallet,
+      })
+      const hex = '0x' + Array.from(new TextEncoder().encode(message))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('')
+      return provider.request({ method: 'personal_sign', params: [hex, address] })
+    }
+    const solana = (window as any).solana
+    if (!solana?.signMessage) throw new Error('Connect a wallet that can sign this message')
+    const signed = await solana.signMessage(new TextEncoder().encode(message), 'utf8')
+    const bytes: Uint8Array = signed?.signature || signed
+    let binary = ''
+    bytes.forEach((b) => { binary += String.fromCharCode(b) })
+    return btoa(binary)
+  }, [ethWallets, user?.type])
+
   // Capture ?ref= param on load and store pending referral
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -301,15 +323,16 @@ export default function TheWall() {
       localStorage.removeItem('pendingReferral')
       return
     }
-    fetch('/api/referral/apply', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ referrerAddress: pending, referredAddress: user.address })
-    }).then(r => r.json()).then(() => {
+    p2pWalletFetch(
+      user.address,
+      '/api/referral/apply',
+      { referrerAddress: pending, referredAddress: user.address },
+      (message) => signEmoWalletMessage(user.address, message),
+    ).then(r => r.json()).then(() => {
       localStorage.setItem('referralApplied', 'true')
       localStorage.removeItem('pendingReferral')
     }).catch(() => {})
-  }, [user?.address])
+  }, [user?.address, signEmoWalletMessage])
 
   useEffect(() => {
     const checkExistingConnection = async () => {
@@ -470,7 +493,8 @@ export default function TheWall() {
 
   const fetchEmoBalance = useCallback(async (address: string) => {
     try {
-      const res = await fetch('/api/emocoin/claim?address=' + address)
+      await ensureP2pWalletSession(address, (message) => signEmoWalletMessage(address, message))
+      const res = await fetch('/api/emocoin/claim?address=' + address, { credentials: 'include' })
       const data = await res.json()
       if (typeof data.balance === 'number') setEmoBalance(data.balance)
       const cooldownMs = data.isPremium ? 6*60*60*1000 : 24*60*60*1000
@@ -483,18 +507,19 @@ export default function TheWall() {
       setIsPremium(!!data.isPremium)
       setPremiumExpiresAt(data.premiumExpiresAt || null)
     } catch (e) {}
-  }, [])
+  }, [signEmoWalletMessage])
 
   const claimEmoCoin = useCallback(async () => {
     if (!user?.address || emoClaiming) return
     setEmoClaiming(true)
     setEmoClaimMsg('')
     try {
-      const res = await fetch('/api/emocoin/claim', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ address: user.address })
-      })
+      const res = await p2pWalletFetch(
+        user.address,
+        '/api/emocoin/claim',
+        { address: user.address },
+        (message) => signEmoWalletMessage(user.address, message),
+      )
       const data = await res.json()
       if (res.status === 429) {
         setEmoClaimMsg('Already claimed today')
@@ -509,7 +534,7 @@ export default function TheWall() {
       setEmoClaimMsg('Claim failed')
     }
     setEmoClaiming(false)
-  }, [user, emoClaiming])
+  }, [user, emoClaiming, signEmoWalletMessage])
 
   const buyPremium = useCallback(async () => {
     if (!user?.address || premiumLoading) return
