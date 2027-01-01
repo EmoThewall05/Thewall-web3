@@ -23,27 +23,43 @@ jobs:
         with:
           node-version: 20
 
-      - name: Install tools
+      - name: Install Bubblewrap CLI
+        run: npm install -g @bubblewrap/cli
+
+      - name: Configure Android SDK and Bubblewrap
         run: |
-          npm install -g @bubblewrap/cli
-          sudo apt-get install -y expect
-          sudo apt-get install -y android-sdk || true
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT" -maxdepth 4 -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::Could not find sdkmanager under $SDK_ROOT"
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "build-tools;36.1.0" "platform-tools"
+          # Bubblewrap validatePath expects <androidSdkPath>/bin or <androidSdkPath>/tools
+          if [ ! -e "$SDK_ROOT/bin" ]; then
+            ln -s "$(dirname "$SDKMANAGER")" "$SDK_ROOT/bin"
+          fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          mkdir -p "$HOME/.bubblewrap"
+          node -e "const fs = require('fs'); fs.writeFileSync(process.env.HOME + '/.bubblewrap/config.json', JSON.stringify({ jdkPath: process.env.JAVA_HOME, androidSdkPath: process.argv[1] }, null, 2));" "$SDK_ROOT"
 
       - name: Decode keystore
-        run: echo "${{ secrets.TWA_KEYSTORE_BASE64 }}" | base64 --decode > android.keystore
+        run: |
+          echo "${{ secrets.TWA_KEYSTORE_BASE64 }}" | base64 --decode > android.keystore
+          if [ ! -s android.keystore ]; then
+            echo "::error::TWA_KEYSTORE_BASE64 secret is missing or empty"
+            exit 1
+          fi
 
       - name: Build TWA APK
         run: |
-          expect << 'EXPECT'
-          set timeout 180
-          set java_home $env(JAVA_HOME)
-          spawn bubblewrap build --manifest twa-manifest.json --skipPwaValidation
-          expect "JDK" { send "No\r" }
-          expect "Path to your existing JDK" { send "$java_home\r" }
-          expect "Android SDK" { send "No\r" }
-          expect "Path to your existing Android SDK" { send "/usr/lib/android-sdk\r" }
-          expect eof
-          EXPECT
+          bubblewrap update --manifest twa-manifest.json --skipVersionUpgrade
+          bubblewrap build --manifest twa-manifest.json --skipPwaValidation
         env:
           BUBBLEWRAP_KEYSTORE_PASSWORD: ${{ secrets.TWA_KEYSTORE_PASSWORD }}
           BUBBLEWRAP_KEY_PASSWORD: ${{ secrets.TWA_KEY_PASSWORD }}
