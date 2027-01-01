@@ -1,6 +1,7 @@
 export const runtime = "nodejs"
 
 import { NextRequest, NextResponse } from 'next/server'
+import { formatEther, parseEther } from 'ethers'
 import { getFeeTier, peekFeeTier } from '@/lib/feeTier'
 import { getUsdValue } from '@/lib/priceFeed'
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
@@ -44,13 +45,22 @@ function explorerFor(chain: string, txHash: string) {
 }
 
 async function broadcastEvmTx(chain: string, signedTx: string): Promise<string> {
-  const network = getChain(chain)?.alchemyNetwork || 'eth-mainnet'
-  const alchemyKey = process.env.ALCHEMY_API_KEY
-  const rpcUrl = `https://${network}.g.alchemy.com/v2/${alchemyKey}`
-  const res = await fetch(rpcUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_sendRawTransaction', params: [signedTx] }) })
-  const data = await res.json()
-  if (data.error) throw new Error(data.error.message)
-  return data.result
+  const candidates = evmRpcCandidates(chain)
+  if (!candidates.length) throw new Error('No EVM RPC configured')
+  let lastError = 'Broadcast failed'
+  for (const rpcUrl of candidates) {
+    try {
+      const data = await rpcCall(rpcUrl, 'eth_sendRawTransaction', [signedTx])
+      if (!data.error && data.result) return data.result
+      lastError = data.error?.message || lastError
+      if (isAuthRpcError(lastError)) continue
+      throw new Error(lastError)
+    } catch (e: any) {
+      lastError = e?.message || lastError
+      if (!isAuthRpcError(lastError)) throw new Error(lastError)
+    }
+  }
+  throw new Error(lastError)
 }
 
 const EVM_PUBLIC_RPC: Record<string, string> = {
@@ -88,10 +98,21 @@ function solAmountToLamports(amount: unknown): number {
   return lamports
 }
 
-function amountToWeiHex(amount: string): string {
-  const parsed = Number(amount)
-  if (!Number.isFinite(parsed) || parsed < 0) throw new Error('Invalid amount')
-  return '0x' + BigInt(Math.floor(parsed * 1e18)).toString(16)
+function amountToWeiBigInt(amount: unknown): bigint {
+  const raw = String(amount ?? '').trim()
+  if (!/^\d+(\.\d+)?$/.test(raw)) throw new Error('Invalid amount')
+  const [, fraction = ''] = raw.split('.')
+  if (fraction.length > 18) throw new Error('Invalid amount')
+  return parseEther(raw)
+}
+
+function amountToWeiHex(amount: unknown): string {
+  return '0x' + amountToWeiBigInt(amount).toString(16)
+}
+
+function calcFeeWei(amountWei: bigint, feePercent: number): bigint {
+  const factor = BigInt(Math.round(feePercent * 10_000))
+  return (amountWei * factor) / BigInt(1_000_000)
 }
 
 async function rpcCall(rpcUrl: string, method: string, params: unknown[]) {
@@ -253,12 +274,24 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'prepare' && chain === 'SOL') {
-      const solanaKey = process.env.THEWALL_SOUL_KEY
+      if (!from || !to || amount === undefined || amount === null || amount === '') {
+        return NextResponse.json({ error: 'from, to, and amount required' }, { status: 400 })
+      }
+      const solanaKey = process.env.THEWALL_SOUL_KEY || process.env.ALCHEMY_API_KEY
+      if (!solanaKey) {
+        return NextResponse.json({ error: 'Solana RPC not configured' }, { status: 503 })
+      }
+      let lamports = 0
+      try { lamports = solAmountToLamports(amount) } catch {
+        return NextResponse.json({ error: 'Invalid amount' }, { status: 400 })
+      }
       const rpcUrl = `https://solana-mainnet.g.alchemy.com/v2/${solanaKey}`
       const blockhashRes = await fetch(rpcUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getLatestBlockhash', params: [{ commitment: 'finalized' }] }) })
-      const blockhashData = await blockhashRes.json()
+      const blockhashData = await blockhashRes.json().catch(() => ({}))
       const blockhash = blockhashData.result?.value?.blockhash
-      const lamports = solAmountToLamports(amount)
+      if (!blockhash) {
+        return NextResponse.json({ error: blockhashData.error?.message || 'Failed to fetch Solana blockhash' }, { status: 502 })
+      }
       const usdValue = await getUsdValue('SOL', amount)
       const { feePercent, isPremium } = await getFeeTier(from, usdValue)
       const feeLamports = Math.floor(lamports * (feePercent / 100))
@@ -344,9 +377,12 @@ export async function POST(req: NextRequest) {
           ...gaslessPublicStatus(chain),
         })
       }
+      let amountWei: bigint
+      try { amountWei = amountToWeiBigInt(amount) } catch {
+        return NextResponse.json({ success: false, fallback: true, error: 'Invalid amount' })
+      }
       const feeTier = await getFeeTier(from, await getUsdValue(getChain(chain)?.symbol || 'ETH', String(amount)))
-      const feeAmount = parseFloat(String(amount)) * (feeTier.feePercent / 100)
-      const feeWei = '0x' + BigInt(Math.floor(feeAmount * 1e18)).toString(16)
+      const feeWei = '0x' + calcFeeWei(amountWei, feeTier.feePercent).toString(16)
       const prepared = await prepareSponsoredEvmCalls({ chain, from, to, amount: String(amount), feeWei })
       if (!prepared.ok) {
         return NextResponse.json({
@@ -413,27 +449,62 @@ export async function POST(req: NextRequest) {
     if (action === 'prepare' && chain !== 'SOL') {
       const chainCfg = getChain(chain)
       if (!chainCfg) return NextResponse.json({ error: 'Unsupported chain' }, { status: 400 })
-      const network = chainCfg?.alchemyNetwork || 'eth-mainnet'
+      if (!from || !to || amount === undefined || amount === null || amount === '') {
+        return NextResponse.json({ error: 'from, to, and amount required' }, { status: 400 })
+      }
+      if (!/^0x[a-fA-F0-9]{40}$/.test(from) || !/^0x[a-fA-F0-9]{40}$/.test(to)) {
+        return NextResponse.json({ error: 'Invalid EVM address' }, { status: 400 })
+      }
+      let amountWei: bigint
+      try { amountWei = amountToWeiBigInt(amount) } catch {
+        return NextResponse.json({ error: 'Invalid amount' }, { status: 400 })
+      }
+      const valueHex = '0x' + amountWei.toString(16)
       const symbol = chainCfg?.symbol || 'ETH'
-      const alchemyKey = process.env.ALCHEMY_API_KEY
-      const rpcUrl = `https://${network}.g.alchemy.com/v2/${alchemyKey}`
-      const [nonceRes, gasPriceRes, gasLimitRes] = await Promise.all([
-        fetch(rpcUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getTransactionCount', params: [from, 'pending'] }) }),
-        fetch(rpcUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_gasPrice', params: [] }) }),
-        fetch(rpcUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_estimateGas', params: [{ from, to, value: '0x' + BigInt(Math.floor(parseFloat(amount) * 1e18)).toString(16) }] }) }),
-      ])
-      const nonceData = await nonceRes.json()
-      const gasPriceData = await gasPriceRes.json()
-      const gasLimitData = await gasLimitRes.json()
-      const usdValue = await getUsdValue(symbol, amount)
+      const candidates = evmRpcCandidates(chain)
+      if (!candidates.length) return NextResponse.json({ error: 'No EVM RPC configured' }, { status: 503 })
+
+      let nonceResult: string | null = null
+      let gasPriceResult: string | null = null
+      let gasLimitResult: string | null = null
+      let lastRpcError = 'Failed to prepare transaction'
+
+      for (const rpcUrl of candidates) {
+        try {
+          const [nonceData, gasPriceData, gasLimitData] = await Promise.all([
+            rpcCall(rpcUrl, 'eth_getTransactionCount', [from, 'pending']),
+            rpcCall(rpcUrl, 'eth_gasPrice', []),
+            rpcCall(rpcUrl, 'eth_estimateGas', [{ from, to, value: valueHex }]),
+          ])
+          const errMsg = nonceData.error?.message || gasPriceData.error?.message || gasLimitData.error?.message
+          if (errMsg) {
+            lastRpcError = errMsg
+            if (isAuthRpcError(errMsg)) continue
+            throw new Error(errMsg)
+          }
+          nonceResult = nonceData.result
+          gasPriceResult = gasPriceData.result
+          gasLimitResult = gasLimitData.result
+          break
+        } catch (e: any) {
+          lastRpcError = e?.message || lastRpcError
+          if (!isAuthRpcError(lastRpcError)) throw e
+        }
+      }
+      if (!nonceResult || !gasPriceResult || !gasLimitResult) {
+        throw new Error(lastRpcError)
+      }
+
+      const usdValue = await getUsdValue(symbol, String(amount))
       const { feePercent, isPremium } = await getFeeTier(from, usdValue)
-      const feeAmount = parseFloat(amount) * (feePercent / 100)
-      const feeWei = '0x' + BigInt(Math.floor(feeAmount * 1e18)).toString(16)
+      const feeWeiBigInt = calcFeeWei(amountWei, feePercent)
+      const feeWei = '0x' + feeWeiBigInt.toString(16)
+      const feeAmountStr = Number(formatEther(feeWeiBigInt)).toFixed(8)
 
       return NextResponse.json({
         success: true, action: 'prepare', chain,
-        tx: { from, to, value: '0x' + BigInt(Math.floor(parseFloat(amount) * 1e18)).toString(16), nonce: nonceData.result, gasPrice: gasPriceData.result, gasLimit: gasLimitData.result },
-        fee: { amount: feeAmount.toFixed(8), feeWei, treasury: '0x36F0C4Ce3ed7DbfeF2037b6275BFB3096B5e699F', feePercent, isPremium, note: 'Send this as a second transaction after the main transfer confirms' },
+        tx: { from, to, value: valueHex, nonce: nonceResult, gasPrice: gasPriceResult, gasLimit: gasLimitResult },
+        fee: { amount: feeAmountStr, feeWei, treasury: EVM_TREASURY, feePercent, isPremium, note: 'Send this as a second transaction after the main transfer confirms' },
         gasless: gaslessPublicStatus(chain),
       })
     }
