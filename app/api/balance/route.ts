@@ -25,7 +25,7 @@ const EXTRA_RPC = {
 function evmRpcUrl(chainId: string): string {
   const chain = EVM_CHAINS.find(c => c.id === chainId)
   const network = chain?.alchemyNetwork || 'eth-mainnet'
-  if (chainId === 'ETH' && !ALCHEMY_KEY) return EXTRA_RPC.ethFree
+  if (chainId === 'ETH' && !EARTH_KEY) return EXTRA_RPC.ethFree
   if (chainId === 'ARB' && !ALCHEMY_KEY) return EXTRA_RPC.arbFree
   const key = chainId === 'ETH' ? EARTH_KEY : ALCHEMY_KEY
   return `https://${network}.g.alchemy.com/v2/${key}`

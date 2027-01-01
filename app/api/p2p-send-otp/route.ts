@@ -32,16 +32,24 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Too many codes requested. Try again later.' }, { status: 429 })
     }
 
+    const guardKey = process.env.THEWALL_P2P_GUARD_KEY?.trim()
+    if (!guardKey) {
+      return NextResponse.json({ error: 'OTP service is not configured' }, { status: 503 })
+    }
+
     const res = await fetch('https://emowall-guardian.meradivin.workers.dev/send-otp', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-Guard-Key': process.env.THEWALL_P2P_GUARD_KEY as string,
+        'X-Guard-Key': guardKey,
       },
       body: JSON.stringify({ email }),
     })
 
-    const data = await res.json()
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok && !data.error) {
+      return NextResponse.json({ error: `OTP service error (${res.status})` }, { status: res.status })
+    }
     return NextResponse.json(data, { status: res.status })
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 })

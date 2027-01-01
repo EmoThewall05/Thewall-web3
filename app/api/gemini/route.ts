@@ -44,7 +44,11 @@ async function replyFromGemini(message: unknown, history: unknown): Promise<stri
       }),
     }
   )
-  const data = await res.json()
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    console.error('Gemini API error:', res.status, data?.error?.message || 'unknown')
+    return null
+  }
   return data?.candidates?.[0]?.content?.parts?.[0]?.text || null
 }
 
@@ -61,7 +65,11 @@ async function replyFromCloudflare(message: unknown, history: unknown): Promise<
     },
     body: JSON.stringify({ messages: chatMessages(message, history) }),
   })
-  const data = await res.json()
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    console.error('Cloudflare AI error:', res.status)
+    return null
+  }
   return data?.result?.response || null
 }
 
@@ -75,18 +83,18 @@ export async function POST(req: NextRequest) {
     const { message, history } = parsed.body
     if (process.env.GEMINI_API_KEY?.trim()) {
       const geminiReply = await replyFromGemini(message, history)
-      return NextResponse.json({ reply: geminiReply || '🦋 Listening...' })
+      if (geminiReply) return NextResponse.json({ reply: geminiReply })
     }
 
     const cloudflareReply = await replyFromCloudflare(message, history)
     if (cloudflareReply) return NextResponse.json({ reply: cloudflareReply })
 
-    if (!process.env.CLOUDFLARE_ACCOUNT_ID || !process.env.CLOUDFLARE_API_TOKEN) {
-      return NextResponse.json({ reply: '🦋 Missing Gemini or Cloudflare config' })
+    if (!process.env.GEMINI_API_KEY?.trim() && (!process.env.CLOUDFLARE_ACCOUNT_ID || !process.env.CLOUDFLARE_API_TOKEN)) {
+      return NextResponse.json({ reply: '🦋 Missing Gemini or Cloudflare config' }, { status: 503 })
     }
 
-    return NextResponse.json({ reply: '🦋 Listening...' })
+    return NextResponse.json({ reply: '🦋 AI service is temporarily unavailable. Please try again.' }, { status: 502 })
   } catch (err: any) {
-    return NextResponse.json({ reply: `🦋 Error: ${err.message}` })
+    return NextResponse.json({ reply: `🦋 Error: ${err.message}` }, { status: 500 })
   }
 }
