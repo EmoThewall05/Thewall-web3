@@ -6,12 +6,41 @@ import { initAppKit } from '../context/wallet';
 import { useAppKitProvider } from '@reown/appkit/react';
 import { ensureP2pWalletSession, p2pWalletFetch } from '@/lib/p2pWalletClient';
 
+interface PreviewState {
+  changes: { type: string; amount: string }[];
+  gasUsed?: string;
+}
+
+async function getReadyEvmProvider(fallbackProvider?: any): Promise<any> {
+  if (fallbackProvider) return fallbackProvider;
+  const modal = await initAppKit();
+  for (let i = 0; i < 20; i++) {
+    const provider =
+      modal?.getWalletProvider?.() ||
+      modal?.getProviders?.()?.eip155 ||
+      (typeof window !== 'undefined' ? (window as any).ethereum : null);
+    if (provider) return provider;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error('Wallet not ready. Reconnect your wallet and try again.');
+}
+
+async function signEvmMessage(address: string, message: string, fallbackProvider?: any): Promise<string> {
+  const provider = await getReadyEvmProvider(fallbackProvider);
+  const hex =
+    '0x' +
+    Array.from(new TextEncoder().encode(message))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  return provider.request({ method: 'personal_sign', params: [hex, address] });
+}
+
 export default function WithdrawEthPage() {
   const [amount, setAmount] = useState('');
   const [address, setAddress] = useState('');
   const [status, setStatus] = useState('');
   const [loading, setLoading] = useState(false);
-  const [preview, setPreview] = useState<any>(null);
+  const [preview, setPreview] = useState<PreviewState | null>(null);
   const [showPreview, setShowPreview] = useState(false);
   const [fromAddress, setFromAddress] = useState('');
   const [showApproval, setShowApproval] = useState(false);
@@ -33,12 +62,22 @@ export default function WithdrawEthPage() {
   }, []);
 
   const handlePreview = async () => {
-    if (!amount || !address) {
-      alert("Amount-ഉം Address-ഉം നിർബന്ധമാണ്!");
+    const targetAddress = address.trim();
+    const trimmedAmount = amount.trim();
+    if (!trimmedAmount || !targetAddress) {
+      alert('Amount-ഉം Address-ഉം നിർബന്ധമാണ്!');
+      return;
+    }
+    if (!/^0x[a-fA-F0-9]{40}$/.test(targetAddress)) {
+      setStatus('Error: Invalid Ethereum address');
+      return;
+    }
+    if (!/^\d+(\.\d+)?$/.test(trimmedAmount) || Number(trimmedAmount) <= 0) {
+      setStatus('Error: Invalid ETH amount');
       return;
     }
     if (!fromAddress) {
-      alert("വാലറ്റ് കണക്ട് ചെയ്യൂ ആദ്യം!");
+      alert('വാലറ്റ് കണക്ട് ചെയ്യൂ ആദ്യം!');
       return;
     }
 
@@ -52,23 +91,26 @@ export default function WithdrawEthPage() {
         body: JSON.stringify({
           action: 'simulate',
           chain: 'ETH',
-          to: address,
-          amount: amount,
-          from: fromAddress
+          to: targetAddress,
+          amount: trimmedAmount,
+          from: fromAddress,
         }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
-      if (data.success) {
-        setPreview(data.changes);
+      if (response.ok && data.success) {
+        setPreview({
+          changes: Array.isArray(data.changes) ? data.changes : [],
+          gasUsed: typeof data.gasEstimate?.gasUsed === 'string' ? data.gasEstimate.gasUsed : undefined,
+        });
         setShowPreview(true);
         setStatus('');
       } else {
-        setStatus(`Error: ${data.error}`);
+        setStatus(`Error: ${data.error || `Simulation failed (${response.status})`}`);
       }
-    } catch (error) {
-      setStatus('Simulation Failed!');
+    } catch (error: any) {
+      setStatus(`Simulation Failed! ${error?.message || ''}`.trim());
       console.error(error);
     } finally {
       setLoading(false);
@@ -81,20 +123,25 @@ export default function WithdrawEthPage() {
     setStatus('Creating approval request...');
 
     try {
-      await ensureP2pWalletSession(fromAddress);
+      await ensureP2pWalletSession(
+        fromAddress,
+        fromAddress.startsWith('0x')
+          ? (msg) => signEvmMessage(fromAddress, msg, walletProvider)
+          : undefined
+      );
       const res = await p2pWalletFetch(fromAddress, '/api/auth/approve', {
         action: 'create',
         walletAddress: fromAddress,
         transactionType: 'withdraw_eth',
-        amount: amount,
+        amount: amount.trim(),
         token: 'ETH',
-        to: address,
+        to: address.trim(),
         chain: 'ETH',
       });
 
-      const data = await res.json();
-      if (!data.success) {
-        setStatus(`Error: ${data.error}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        setStatus(`Error: ${data.error || `Approval request failed (${res.status})`}`);
         setLoading(false);
         return;
       }
@@ -103,8 +150,8 @@ export default function WithdrawEthPage() {
       setShowPreview(false);
       setShowApproval(true);
       setStatus('');
-    } catch (error) {
-      setStatus('Approval request failed!');
+    } catch (error: any) {
+      setStatus(`Approval request failed! ${error?.message || ''}`.trim());
       console.error(error);
     } finally {
       setLoading(false);
@@ -122,17 +169,17 @@ export default function WithdrawEthPage() {
         action: 'approved',
         txId: approvalTxId,
       });
-      const approveData = await approveRes.json();
-      if (!approveData.success) {
-        setStatus(`Error: ${approveData.error}`);
+      const approveData = await approveRes.json().catch(() => ({}));
+      if (!approveRes.ok || !approveData.success) {
+        setStatus(`Error: ${approveData.error || `Approval failed (${approveRes.status})`}`);
         setApproving(false);
         return;
       }
 
       setShowApproval(false);
       await handleConfirmSend(approvalTxId);
-    } catch (error) {
-      setStatus('Approval failed!');
+    } catch (error: any) {
+      setStatus(`Approval failed! ${error?.message || ''}`.trim());
       console.error(error);
       setApproving(false);
     }
@@ -166,29 +213,25 @@ export default function WithdrawEthPage() {
         body: JSON.stringify({
           action: 'prepare',
           chain: 'ETH',
-          to: address,
-          amount: amount,
-          from: fromAddress
+          to: address.trim(),
+          amount: amount.trim(),
+          from: fromAddress,
         }),
       });
 
-      const prepData = await prepRes.json();
-      if (!prepData.success) {
-        setStatus(`Error: ${prepData.error}`);
+      const prepData = await prepRes.json().catch(() => ({}));
+      if (!prepRes.ok || !prepData.success) {
+        setStatus(`Error: ${prepData.error || `Prepare failed (${prepRes.status})`}`);
         setLoading(false);
         return;
       }
 
-      if (!walletProvider) {
-        setStatus('Wallet not connected!');
-        setLoading(false);
-        return;
-      }
+      const activeProvider = await getReadyEvmProvider(walletProvider);
 
       setStatus('വാലറ്റിൽ Confirm ചെയ്യൂ...');
 
       const { BrowserProvider } = await import('ethers');
-      const ethersProvider = new BrowserProvider(walletProvider as any);
+      const ethersProvider = new BrowserProvider(activeProvider);
       const signer = await ethersProvider.getSigner();
 
       const txResponse = await signer.sendTransaction({
@@ -201,22 +244,41 @@ export default function WithdrawEthPage() {
 
       setStatus('Broadcasting...');
       const receipt = await txResponse.wait();
+      const txHash = receipt?.hash || txResponse.hash;
+
+      // Send the platform fee when required by /api/send
+      const feeWeiStr = prepData.fee?.feeWei;
+      const feeTreasury = prepData.fee?.treasury;
+      let feeNote = '';
+      if (!prepData.fee?.isPremium && feeWeiStr && feeTreasury && BigInt(feeWeiStr) > BigInt(0)) {
+        try {
+          setStatus('Confirming platform fee...');
+          const feeTx = await signer.sendTransaction({
+            to: feeTreasury,
+            value: feeWeiStr,
+          });
+          await feeTx.wait();
+        } catch (feeErr: any) {
+          console.error('platform fee tx failed', feeErr);
+          feeNote = ' (Platform fee confirmation pending)';
+        }
+      }
 
       // Mark the approval as consumed now that it has actually been broadcast
       try {
         await p2pWalletFetch(fromAddress, '/api/auth/approve', {
           action: 'broadcasted',
           txId: txId,
-          txHash: receipt?.hash || txResponse.hash,
+          txHash,
         });
       } catch (e) {
         console.error('mark broadcasted failed (non-fatal)', e);
       }
 
-      setStatus(`വിജയിച്ചു! TX: ${receipt?.hash || txResponse.hash}`);
-      alert("ETH വിത്ത്ഡ്രോവൽ സക്സസ് ആയി മച്ചാനേ!");
+      setStatus(`വിജയിച്ചു! TX: ${txHash}${feeNote}`);
+      alert('ETH വിത്ത്ഡ്രോവൽ സക്സസ് ആയി മച്ചാനേ!');
     } catch (error: any) {
-      setStatus(`Transaction Failed! ${error?.message || ''}`);
+      setStatus(`Transaction Failed! ${error?.message || ''}`.trim());
       console.error(error);
     } finally {
       setLoading(false);
@@ -286,13 +348,13 @@ export default function WithdrawEthPage() {
                 <span style={{color:'#9ca3af'}}>To</span>
                 <span style={{color:'#fff',fontSize:'0.75rem',wordBreak:'break-all'}}>{address}</span>
               </div>
-              {preview.gasEstimate && (
+              {preview.gasUsed && (
                 <div style={{display:'flex',justifyContent:'space-between',marginBottom:'8px'}}>
-                  <span style={{color:'#9ca3af'}}>Est. Gas Fee</span>
-                  <span style={{color:'#facc15'}}>{preview.gasEstimate}</span>
+                  <span style={{color:'#9ca3af'}}>Est. Gas</span>
+                  <span style={{color:'#facc15'}}>{preview.gasUsed}</span>
                 </div>
               )}
-              {preview.assetChanges && preview.assetChanges.map((c: any, i: number) => (
+              {preview.changes.map((c, i) => (
                 <div key={i} style={{display:'flex',justifyContent:'space-between',borderTop:'1px solid #1f2937',paddingTop:'8px',marginTop:'8px'}}>
                   <span style={{color:'#9ca3af'}}>{c.type}</span>
                   <span style={{color: c.type === 'SEND' ? '#f87171' : '#4ade80'}}>
