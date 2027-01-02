@@ -6,7 +6,7 @@ import { getEvmEip1193Provider, isUserRejected, signPreparedCalls } from '@/lib/
 import { ensureExactApproval, explorerTxUrl, getTradeProvider, sendTradeTransaction } from '@/lib/clientTrade'
 import TradeConfirm, { type TradeQuoteView } from '@/components/TradeConfirm'
 import styles from './page.module.css'
-import SmartWalletConnect from '@/components/SmartWalletConnect'
+import LoginView from '@/components/LoginView'
 import TotpEnrollCard from '@/components/TotpEnrollCard'
 import { PublicKey, Transaction, SystemProgram } from '@solana/web3.js'
 import { getSolanaLatestBlockhash } from '@/lib/solanaRpc'
@@ -1077,64 +1077,19 @@ const ChainIcon = ({ id }: { id: string }) => {
   }
 };
 
-  if(screen==='login') return (
-    <div className={styles.loginWrap}>
-      <div className={styles.loginCard}>
-        <div className={styles.logo+' fade-up'}>
-          <img src="/butterfly.jpg" className={styles.hexLogo} alt="The Wall"/>
-          <div><div className={styles.logoTitle}>THE WALL</div><div className={styles.logoSub}>Web3 · IND → DXB · 38 Chains</div></div>
-        </div>
-
-        {loginStep==='home'&&<div className="fade-up-1">
-          <div style={{display:'flex',gap:6,flexWrap:'wrap',justifyContent:'center',marginBottom:8}}>
-            {[{icon:'👑',label:'PREMIUM ACCESS',color:'#ffd700'},{icon:'🛡️',label:'BANK-GRADE SECURITY',color:'#00ff88'},{icon:'⚡',label:'GASLESS & SEAMLESS',color:'#ffd700'}].map(f=>(
-              <div key={f.label} style={{display:'flex',alignItems:'center',gap:4,padding:'5px 10px',border:`1px solid ${f.color}55`,borderRadius:20,background:`${f.color}11`,fontSize:'0.65rem',fontFamily:'var(--font-mono)',color:f.color,whiteSpace:'nowrap'}}><span>{f.icon}</span><span style={{fontWeight:700}}>{f.label}</span></div>
-            ))}
-          </div>
-          <div style={{textAlign:'center',fontSize:'0.62rem',letterSpacing:'0.15em',color:'#ffd70099',fontFamily:'var(--font-mono)',marginBottom:6}}>— SELECT CHAIN —</div>
-          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6,marginBottom:8}}>
-            {[
-              {id:'birth',label:'BIRTH',sub:'Bitcoin (BTC)',color:'#f7931a'},
-              {id:'earth',label:'EARTH',sub:'Ethereum (ETH)',color:'#627eea'},
-              {id:'soul',label:'SOUL',sub:'Solana (SOL)',color:'#9945ff'},
-              {id:'orbit',label:'ORBIT',sub:'Arbitrum (ARB)',color:'#12aaff'},
-              {id:'moon',label:'MOON',sub:'Monad (MON)',color:'#836ef9'},
-              {id:'base',label:'BASE',sub:'Base',color:'#0052ff'},
-            ].map(c=>(
-              <div key={c.id} style={{display:'flex',alignItems:'center',gap:8,padding:'8px 10px',borderRadius:10,border:'1px solid #ffd70033',background:'#0a0a0a',position:'relative'}}>
-                <ChainIcon id={c.id}/>
-                <div style={{flex:1,minWidth:0}}>
-                  <div style={{fontSize:'0.7rem',fontWeight:700,color:'#ffd700',fontFamily:'var(--font-mono)',letterSpacing:'0.03em'}}>{c.label}</div>
-                  <div style={{fontSize:'0.58rem',color:'rgba(232,244,253,0.5)',fontFamily:'var(--font-mono)',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{c.sub}</div>
-                </div>
-                <span style={{width:5,height:5,borderRadius:'50%',background:chainStatus[c.id]==='online'?'#00ff88':chainStatus[c.id]==='offline'?'#ff4466':c.color,flexShrink:0}}/>
-              </div>
-            ))}
-          </div>
-          <div style={{border:'1px solid #ffd70044',borderRadius:14,padding:8,marginBottom:6,background:'linear-gradient(160deg, rgba(255,215,0,0.04), rgba(0,0,0,0.2))'}}>
-          {/* Reown "SIGN UP / LOGIN" button removed from the login screen to stop
-              confusion with Smart Wallet login — external wallet connect is still
-              available post-login via handleConnectWallet, just not surfaced here. */}
-          <div style={{marginBottom:6,padding:'4px',borderRadius:10,border:'none',background:'linear-gradient(135deg,#00ff88,#00b368)',boxShadow:'0 0 20px rgba(0,255,136,0.25)'}}>
-            <SmartWalletConnect onConnect={(address, email, solanaAddress) => { setUser({address, type: 'smart', email, solAddress: solanaAddress}); fetchBalance(address); fetchEmoBalance(address); setScreen('dashboard') }} />
-          </div>
-          <div style={{display:'flex',gap:6,maxWidth:'94%',marginLeft:'auto',marginRight:'auto'}}>
-            <div style={{flex:1,padding:'3px 6px',borderRadius:8,border:'1px solid #ffd70044',background:'rgba(255,215,0,0.03)',textAlign:'center'}}>
-              <div style={{fontSize:'0.6rem',fontWeight:700,color:'#ffd700',fontFamily:'var(--font-mono)'}}>👑 PREMIUM</div>
-              <div style={{fontSize:'0.5rem',color:'rgba(232,244,253,0.6)',fontFamily:'var(--font-mono)',marginTop:1}}>⭐ 🛡️ 💎</div>
-            </div>
-            <div style={{flex:1,padding:'3px 6px',borderRadius:8,border:'1px solid #ffd70033',background:'rgba(0,0,0,0.3)',textAlign:'center'}}>
-              <div style={{fontSize:'0.6rem',fontWeight:700,color:'#ffd700',fontFamily:'var(--font-mono)'}}>🛡️ SECURITY</div>
-              <div style={{fontSize:'0.5rem',color:'rgba(232,244,253,0.6)',fontFamily:'var(--font-mono)',marginTop:1}}>🔒 🌐 ✅</div>
-            </div>
-          </div>
-        </div>
-        </div>}
-
-      </div>
-      <div className={styles.loginFooter}>⬡ THE WALL · DWIN · 2026 · IND → DXB · 🇮🇳🇦🇪</div>
-    </div>
-  )
+  if (screen === 'login') {
+    return (
+      <LoginView
+        chainStatus={chainStatus}
+        onConnect={(address, email, solanaAddress) => {
+          setUser({ address, type: 'smart', email, solAddress: solanaAddress })
+          fetchBalance(address)
+          fetchEmoBalance(address)
+          setScreen('dashboard')
+        }}
+      />
+    )
+  }
 
   return (
     <div className={styles.dashWrap} style={{paddingBottom:70}}>

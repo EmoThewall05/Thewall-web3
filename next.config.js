@@ -25,9 +25,9 @@ const nextConfig = {
     const csp = [
       "default-src 'self'",
       "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://challenges.cloudflare.com https://auth.privy.io https://*.privy.io",
-      "style-src 'self' 'unsafe-inline'",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "img-src 'self' data: blob: https:",
-      "font-src 'self' data:",
+      "font-src 'self' data: https://fonts.gstatic.com",
       "connect-src 'self' https://*.alchemy.com https://*.supabase.co wss://*.supabase.co https://li.quest https://api.1inch.dev https://auth.privy.io https://*.privy.io https://*.walletconnect.com https://*.walletconnect.org https://*.reown.com https://*.web3modal.org https://challenges.cloudflare.com https://api.coingecko.com https://mempool.space",
       "frame-src 'self' https://challenges.cloudflare.com https://auth.privy.io https://*.privy.io https://*.walletconnect.com https://*.reown.com https://verify.walletconnect.com",
       "frame-ancestors 'none'",
